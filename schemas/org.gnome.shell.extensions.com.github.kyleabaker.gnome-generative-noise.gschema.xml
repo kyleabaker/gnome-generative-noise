@@ -5,6 +5,18 @@
     path="/org/gnome/shell/extensions/com/github/kyleabaker/gnome-generative-noise/"
   >
     <key name="noise-type" type="s">
+      <choices>
+        <choice value="white-noise" />
+        <choice value="pink-noise" />
+        <choice value="red-noise" />
+        <choice value="blue-noise" />
+        <choice value="gaussian-noise" />
+        <choice value="sine" />
+        <choice value="square" />
+        <choice value="saw" />
+        <choice value="triangle" />
+        <choice value="ticks" />
+      </choices>
       <default>'white-noise'</default>
       <summary>Default Generative Noise Profile</summary>
       <description>
@@ -12,6 +24,15 @@
       </description>
     </key>
     <key name="icon-style" type="s">
+      <choices>
+        <choice value="medium-sharp" />
+        <choice value="medium-wave" />
+        <choice value="compact-sharp" />
+        <choice value="compact-wave" />
+        <choice value="solid-sharp" />
+        <choice value="solid-centered" />
+        <choice value="default" />
+      </choices>
       <default>'medium-sharp'</default>
       <summary>Status Icon Style</summary>
       <description>
@@ -20,6 +41,7 @@
       </description>
     </key>
     <key name="volume" type="d">
+      <range min="0.0" max="1.0" />
       <default>0.7</default>
       <summary>Audio Output Volume</summary>
       <description>

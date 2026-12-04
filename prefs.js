@@ -160,12 +160,28 @@ export default class GenerativeNoisePreferences extends ExtensionPreferences {
     const currentIndex = noiseProfiles.findIndex((p) => p.key === currentType);
     if (currentIndex !== -1) {
       profileRow.set_selected(currentIndex);
+    } else {
+      settings.reset('noise-type');
+      profileRow.set_selected(0);
     }
 
-    profileRow.connect('notify::selected', () => {
-      const selectedItem = profileRow.get_selected_item();
-      if (selectedItem) {
+    profileRow.connect('notify::selected', (row) => {
+      const selectedItem = row.get_selected_item();
+      if (
+        selectedItem &&
+        settings.get_string('noise-type') !== selectedItem.key
+      ) {
         settings.set_string('noise-type', selectedItem.key);
+      }
+    });
+
+    let noiseChangedId = settings.connect('changed::noise-type', () => {
+      const updatedType = settings.get_string('noise-type');
+      const updatedIndex = noiseProfiles.findIndex(
+        (p) => p.key === updatedType
+      );
+      if (updatedIndex !== -1 && profileRow.get_selected() !== updatedIndex) {
+        profileRow.set_selected(updatedIndex);
       }
     });
     audioGroup.add(profileRow);
@@ -252,9 +268,9 @@ export default class GenerativeNoisePreferences extends ExtensionPreferences {
       const iconFile = this.dir.resolve_relative_path(
         `icons/scalable/status/${opt.filename}`
       );
-      const gicon = iconFile?.query_exists(null)
+      const gicon = iconFile
         ? new Gio.FileIcon({ file: iconFile })
-        : Gio.icon_new_for_string('weather-showers-symbolic');
+        : Gio.icon_new_for_string('audio-volume-high-symbolic');
 
       iconStore.append(
         new IconOptionItem({
@@ -314,15 +330,46 @@ export default class GenerativeNoisePreferences extends ExtensionPreferences {
     );
     if (currentIconIndex !== -1) {
       iconRow.set_selected(currentIconIndex);
+    } else {
+      settings.reset('icon-style');
+      iconRow.set_selected(0);
     }
 
-    iconRow.connect('notify::selected', () => {
-      const selectedItem = iconRow.get_selected_item();
-      if (selectedItem) {
+    iconRow.connect('notify::selected', (row) => {
+      const selectedItem = row.get_selected_item();
+      if (
+        selectedItem &&
+        settings.get_string('icon-style') !== selectedItem.key
+      ) {
         settings.set_string('icon-style', selectedItem.key);
       }
     });
+
+    let iconChangedId = settings.connect('changed::icon-style', () => {
+      const updatedStyle = settings.get_string('icon-style');
+      const updatedIndex = iconOptions.findIndex((o) => o.key === updatedStyle);
+      if (updatedIndex !== -1 && iconRow.get_selected() !== updatedIndex) {
+        iconRow.set_selected(updatedIndex);
+      }
+    });
     appearanceGroup.add(iconRow);
+
+    const disconnectSettingsSignals = () => {
+      if (noiseChangedId !== null) {
+        settings.disconnect(noiseChangedId);
+        noiseChangedId = null;
+      }
+      if (iconChangedId !== null) {
+        settings.disconnect(iconChangedId);
+        iconChangedId = null;
+      }
+    };
+
+    window.connect('close-request', () => {
+      disconnectSettingsSignals();
+      return false;
+    });
+    window.connect('destroy', disconnectSettingsSignals);
 
     window.add(page);
   }

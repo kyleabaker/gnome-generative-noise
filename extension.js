@@ -112,6 +112,30 @@ const NOISE_SHORT_NAMES = new Map(
 );
 
 /**
+ * Trusted root-owned system locations for the GStreamer CLI binary.
+ * Checked in order on demand to avoid resolving user-writable $PATH directories.
+ * @type {string[]}
+ */
+const TRUSTED_GST_PATHS = [
+  '/usr/bin/gst-launch-1.0',
+  '/bin/gst-launch-1.0',
+  '/run/current-system/sw/bin/gst-launch-1.0',
+  '/usr/local/bin/gst-launch-1.0',
+];
+
+/**
+ * Sanitized system PATH assigned to the GStreamer subprocess environment.
+ * @type {string}
+ */
+const SANITIZED_SUBPROCESS_PATH = '/usr/bin:/bin:/run/current-system/sw/bin';
+
+/**
+ * Expected GLib.VariantType for systemd-logind PrepareForSleep signals.
+ * @type {GLib.VariantType}
+ */
+const PREPARE_FOR_SLEEP_VARIANT_TYPE = new GLib.VariantType('(b)');
+
+/**
  * @class GenerativeNoiseToggle
  * @brief Quick settings menu toggle component representing the noise generator state.
  */
@@ -132,17 +156,23 @@ const GenerativeNoiseToggle = GObject.registerClass(
       this._extension = extension;
 
       /**
-       * Tracks the signal handler ID attached to the submenu header icon,
-       * ensuring proper disconnection on icon updates and widget destruction.
+       * Tracks the signal handler IDs and actor reference attached to the submenu
+       * header icon, ensuring safe disconnection before header updates and teardown.
        * @type {number|null}
        * @private
        */
       this._headerIconSignalId = null;
+      this._headerIconTouchSignalId = null;
+      this._headerIconActor = null;
 
       // Connect main toggle click to playback switching workflow
-      this.connect('clicked', () => {
-        this._extension._togglePlayback();
-      });
+      this.connectObject(
+        'clicked',
+        () => {
+          this._extension?._togglePlayback();
+        },
+        this
+      );
 
       // Build the native submenu header with current icon and branding
       this.menu.setHeader(
@@ -173,28 +203,49 @@ const GenerativeNoiseToggle = GObject.registerClass(
         const menuItem = new PopupMenu.PopupMenuItem(profile.name);
         this._profileLabels[profile.type] = profile.name;
 
-        menuItem.connect('activate', () => {
-          this._extension._settings.set_string('noise-type', profile.type);
-        });
+        menuItem.connectObject(
+          'activate',
+          () => {
+            this._extension?._settings?.set_string('noise-type', profile.type);
+          },
+          this
+        );
         this.menu.addMenuItem(menuItem);
         this._menuItems[profile.type] = menuItem;
       });
     }
 
     /**
-     * Connects a click handler to the submenu header icon for playback toggling.
-     * Disconnects any previously attached handler to prevent signal accumulation.
+     * Connects primary click and touch handlers to the submenu header icon for playback toggling.
+     * Disconnects any previously attached handlers to prevent signal accumulation.
+     * @returns {void}
      * @private
      */
     _connectHeaderIcon() {
       this._disconnectHeaderIcon();
-      if (this.menu._headerIcon) {
-        this.menu._headerIcon.reactive = true;
-        this.menu._headerIcon.track_hover = true;
-        this._headerIconSignalId = this.menu._headerIcon.connect(
+      if (this.menu?._headerIcon) {
+        const actor = this.menu._headerIcon;
+        actor.reactive = true;
+        actor.track_hover = true;
+        actor.accessible_name = 'Toggle Generative Noise Playback';
+        this._headerIconActor = actor;
+        this._headerIconSignalId = actor.connect(
           'button-release-event',
-          () => {
-            this._extension._togglePlayback();
+          (_actor, event) => {
+            if (event.get_button() !== Clutter.BUTTON_PRIMARY) {
+              return Clutter.EVENT_PROPAGATE;
+            }
+            this._extension?._togglePlayback();
+            return Clutter.EVENT_STOP;
+          }
+        );
+        this._headerIconTouchSignalId = actor.connect(
+          'touch-event',
+          (_actor, event) => {
+            if (event.type() !== Clutter.EventType.TOUCH_END) {
+              return Clutter.EVENT_PROPAGATE;
+            }
+            this._extension?._togglePlayback();
             return Clutter.EVENT_STOP;
           }
         );
@@ -202,29 +253,34 @@ const GenerativeNoiseToggle = GObject.registerClass(
     }
 
     /**
-     * Disconnects the current header icon click handler if one is attached.
+     * Disconnects the current header icon click and touch handlers if attached.
+     * @returns {void}
      * @private
      */
     _disconnectHeaderIcon() {
-      if (this._headerIconSignalId !== null && this.menu._headerIcon) {
-        try {
-          this.menu._headerIcon.disconnect(this._headerIconSignalId);
-        } catch {
-          // Header icon instance may have been recreated or destroyed
+      if (this._headerIconActor) {
+        if (this._headerIconSignalId !== null) {
+          this._headerIconActor.disconnect(this._headerIconSignalId);
+          this._headerIconSignalId = null;
         }
-        this._headerIconSignalId = null;
+        if (this._headerIconTouchSignalId !== null) {
+          this._headerIconActor.disconnect(this._headerIconTouchSignalId);
+          this._headerIconTouchSignalId = null;
+        }
+        this._headerIconActor = null;
       }
     }
 
     /**
      * Updates the toggle button and submenu header icons dynamically.
-     * @param {Gio.FileIcon} gicon - The new GIcon instance to apply.
+     * @param {Gio.Icon} gicon - The new GIcon instance to apply.
+     * @returns {void}
      */
     updateIcon(gicon) {
       this.gicon = gicon;
       if (this.menu) {
+        this._disconnectHeaderIcon();
         this.menu.setHeader(gicon, 'Generative Noise', 'Select Profile');
-        // Re-apply interactivity since setHeader may recreate the icon instance
         this._connectHeaderIcon();
       }
     }
@@ -329,19 +385,11 @@ const GenerativeNoiseIndicator = GObject.registerClass(
  */
 export default class GnomeGenerativeNoiseExtension extends Extension {
   /**
-   * Extension activation routine. Validates system dependencies, loads settings,
-   * binds event listeners, and registers the Quick Settings indicator.
+   * Extension activation routine. Loads settings, binds event listeners,
+   * and registers the Quick Settings indicator without blocking main-thread I/O.
+   * @returns {void}
    */
   enable() {
-    // Ensure core GStreamer command-line audio utility is available
-    if (!GLib.find_program_in_path('gst-launch-1.0')) {
-      Main.notifyError(
-        'GNOME Generative Noise Error',
-        'GStreamer tool "gst-launch-1.0" is missing. Please install gstreamer1.0-tools.'
-      );
-      return;
-    }
-
     this._settings = this.getSettings(
       'org.gnome.shell.extensions.com.github.kyleabaker.gnome-generative-noise'
     );
@@ -357,6 +405,7 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
     // Initialize state flags and identifiers
     this._isPlaying = false;
     this._subprocess = null;
+    this._gstBinaryPath = null;
     this._waitCancellable = null;
     this._wasPlayingBeforeSleep = false;
     this._loginProxy = null;
@@ -371,23 +420,25 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
       ? rawNoiseType
       : 'white-noise';
 
-    // Validate and clamp volume multiplier to safe bounds [0.0, 1.0]
+    // Validate and clamp volume multiplier to safe finite bounds [0.0, 1.0]
     const rawVolume = this._settings.get_double('volume');
     this._currentVolume =
-      typeof rawVolume === 'number' && !Number.isNaN(rawVolume)
+      typeof rawVolume === 'number' && Number.isFinite(rawVolume)
         ? Math.max(0.0, Math.min(1.0, rawVolume))
         : 0.7;
 
     this._currentNoiseName = this._getDisplayName(this._currentNoiseType);
 
-    // Register Quick Settings system indicator
+    // Register Quick Settings system indicator defensively
     this._indicator = new GenerativeNoiseIndicator(this);
-    Main.panel.statusArea.quickSettings.addExternalIndicator(this._indicator);
-    this._indicator.updateIndicatorState(
-      false,
-      this._currentNoiseName,
-      this._currentNoiseType
-    );
+    if (Main.panel?.statusArea?.quickSettings?.addExternalIndicator) {
+      Main.panel.statusArea.quickSettings.addExternalIndicator(this._indicator);
+    } else {
+      console.warn(
+        '[GenerativeNoise] Quick Settings panel is unavailable; indicator not registered.'
+      );
+    }
+    this._syncIndicator();
 
     // Listen for GSettings configuration updates
     this._settingsChangedId = this._settings.connect(
@@ -403,11 +454,7 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
             if (this._isPlaying) {
               this._startAudioStream();
             } else {
-              this._indicator.updateIndicatorState(
-                false,
-                this._currentNoiseName,
-                this._currentNoiseType
-              );
+              this._syncIndicator();
             }
           }
         } else if (key === 'volume') {
@@ -449,25 +496,58 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
   }
 
   /**
-   * Resolves a Gio.FileIcon reference from an icon style key, with fallback handling.
+   * Resolves a Gio.FileIcon reference from an icon style key without synchronous I/O.
    * @param {string} styleKey - The configuration key for the icon style.
-   * @returns {Gio.FileIcon|Gio.ThemedIcon} The resolved icon instance.
+   * @returns {Gio.Icon} The resolved icon instance.
    * @private
    */
   _resolveIcon(styleKey) {
-    const filename =
-      ICON_MAP[styleKey] || 'generative-noise-medium-sharp-symbolic.svg';
+    const filename = VALID_ICON_STYLES.has(styleKey)
+      ? ICON_MAP[styleKey]
+      : ICON_MAP['medium-sharp'];
     const iconFile = this.dir.resolve_relative_path(
       `icons/scalable/status/${filename}`
     );
 
-    if (iconFile?.query_exists(null)) {
-      return new Gio.FileIcon({ file: iconFile });
+    return iconFile
+      ? new Gio.FileIcon({ file: iconFile })
+      : Gio.icon_new_for_string('audio-volume-high-symbolic');
+  }
+
+  /**
+   * Resolves and caches a trusted absolute path to gst-launch-1.0 on demand.
+   * Avoids synchronous $PATH probing during enable() and prevents execution
+   * of binaries placed in user-writable $PATH directories.
+   * @returns {string|null} Absolute path to gst-launch-1.0, or null if unavailable.
+   * @private
+   */
+  _resolveGstBinary() {
+    if (this._gstBinaryPath) {
+      return this._gstBinaryPath;
     }
-    console.warn(
-      `[GenerativeNoise] Custom icon ${filename} not found, falling back to system icon.`
+
+    for (const candidate of TRUSTED_GST_PATHS) {
+      if (GLib.file_test(candidate, GLib.FileTest.IS_EXECUTABLE)) {
+        this._gstBinaryPath = candidate;
+        return candidate;
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * Synchronizes the Quick Settings indicator and toggle UI with the current
+   * playback state and active noise profile.
+   * @returns {void}
+   * @private
+   */
+  _syncIndicator() {
+    this._indicator?.updateIndicatorState(
+      this._isPlaying,
+      this._currentNoiseName,
+      this._currentNoiseType
     );
-    return Gio.icon_new_for_string('audio-volume-high-symbolic');
   }
 
   /**
@@ -483,41 +563,54 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
 
   /**
    * Toggles audio stream playback state between playing and stopped.
+   * @returns {void}
    * @private
    */
   _togglePlayback() {
+    this._wasPlayingBeforeSleep = false;
     if (!this._isPlaying) {
       this._startAudioStream();
     } else {
       this._stopAudioStream();
-      this._indicator.updateIndicatorState(
-        false,
-        this._currentNoiseName,
-        this._currentNoiseType
-      );
     }
   }
 
   /**
-   * Spawns a GStreamer subprocess via Gio.Subprocess to generate procedural audio.
-   * Uses Gio.Subprocess for automatic child reaping, direct signal delivery,
-   * and elimination of zombie process leaks.
+   * Spawns a GStreamer subprocess via Gio.SubprocessLauncher using a pinned
+   * trusted binary path and sanitized environment to generate procedural audio.
    * @returns {void}
    * @private
    */
   _startAudioStream() {
-    this._stopAudioStream();
+    this._stopAudioStream(false, false);
 
     if (!this._indicator) return;
 
     try {
-      // Defense-in-depth: re-validate noise type against the canonical whitelist
-      // immediately before constructing the process argument vector
+      const gstBinaryPath = this._resolveGstBinary();
+      if (!gstBinaryPath) {
+        console.error(
+          '[GenerativeNoise] Trusted gst-launch-1.0 binary not found.'
+        );
+        Main.notifyError(
+          'Generative Noise',
+          'GStreamer tool "gst-launch-1.0" is missing. Please install gstreamer1.0-tools.'
+        );
+        this._stopAudioStream(true);
+        return;
+      }
+
+      // Defense-in-depth: re-validate noise type and volume against canonical
+      // whitelists and finite bounds immediately before constructing argv
       if (!VALID_NOISE_TYPES.has(this._currentNoiseType)) {
         throw new Error(
           `Noise type "${this._currentNoiseType}" failed whitelist validation.`
         );
       }
+
+      this._currentVolume = Number.isFinite(this._currentVolume)
+        ? Math.max(0.0, Math.min(1.0, this._currentVolume))
+        : 0.7;
 
       // Construct GStreamer pipeline as array-based argv (per AGENTS.md §2).
       // Property assignments use gst-launch key=value syntax within single
@@ -525,7 +618,7 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
       // Volume uses toFixed(4) to prevent floating-point precision artifacts
       // (e.g. 0.30000000000000004) from reaching the GStreamer property parser.
       const argv = [
-        'gst-launch-1.0',
+        gstBinaryPath,
         'audiotestsrc',
         `wave=${this._currentNoiseType}`,
         '!',
@@ -535,17 +628,14 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
         'autoaudiosink',
       ];
 
-      this._subprocess = Gio.Subprocess.new(
-        argv,
+      const launcher = Gio.SubprocessLauncher.new(
         Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE
       );
+      launcher.setenv('PATH', SANITIZED_SUBPROCESS_PATH, true);
+      this._subprocess = launcher.spawnv(argv);
 
       this._isPlaying = true;
-      this._indicator.updateIndicatorState(
-        true,
-        this._currentNoiseName,
-        this._currentNoiseType
-      );
+      this._syncIndicator();
 
       // Monitor subprocess lifecycle asynchronously. Gio.Subprocess handles
       // child reaping automatically, preventing the zombie process leaks
@@ -579,7 +669,7 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
     } catch (e) {
       console.error(`[GenerativeNoise] Stream execution failed: ${e.message}`);
       Main.notifyError(
-        'GNOME Generative Noise',
+        'Generative Noise',
         'Could not initialize procedural audio stream.'
       );
       this._stopAudioStream(true);
@@ -597,11 +687,7 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
     if (!this._indicator) return;
     console.debug(`[GenerativeNoise] Process exited (${exitDescription})`);
     this._isPlaying = false;
-    this._indicator.updateIndicatorState(
-      false,
-      this._currentNoiseName,
-      this._currentNoiseType
-    );
+    this._syncIndicator();
   }
 
   /**
@@ -610,10 +696,11 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
    * Uses Gio.Subprocess signaling instead of spawning a separate `kill` process,
    * providing reliable signal delivery without transient process overhead.
    * @param {boolean} [forceImmediate=false] - Whether to force-kill via SIGKILL immediately.
+   * @param {boolean} [syncUi=true] - Whether to synchronize the indicator UI after stopping.
    * @returns {void}
    * @private
    */
-  _stopAudioStream(forceImmediate = false) {
+  _stopAudioStream(forceImmediate = false, syncUi = true) {
     if (this._volumeRestartTimeoutId) {
       GLib.Source.remove(this._volumeRestartTimeoutId);
       this._volumeRestartTimeoutId = null;
@@ -639,6 +726,9 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
       }
     }
     this._isPlaying = false;
+    if (syncUi) {
+      this._syncIndicator();
+    }
   }
 
   /**
@@ -692,16 +782,17 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
             this._prepareForSleepId = this._loginProxy.connect(
               'g-signal',
               (_proxy, _senderName, signalName, parameters) => {
-                if (signalName === 'PrepareForSleep') {
-                  const isSleeping = parameters
-                    .get_child_value(0)
-                    .get_boolean();
+                if (
+                  signalName === 'PrepareForSleep' &&
+                  parameters?.is_of_type(PREPARE_FOR_SLEEP_VARIANT_TYPE)
+                ) {
+                  const [isSleeping] = parameters.deepUnpack();
                   if (isSleeping && this._isPlaying) {
                     this._stopAudioStream();
                     this._wasPlayingBeforeSleep = true;
                   } else if (!isSleeping && this._wasPlayingBeforeSleep) {
-                    this._startAudioStream();
                     this._wasPlayingBeforeSleep = false;
+                    this._startAudioStream();
                   }
                 }
               }
@@ -734,7 +825,7 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
       this._volumeRestartTimeoutId = null;
     }
 
-    this._stopAudioStream(true);
+    this._stopAudioStream(true, false);
 
     if (this._indicator) {
       this._indicator.destroy();
@@ -744,8 +835,8 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
     if (this._settings && this._settingsChangedId) {
       this._settings.disconnect(this._settingsChangedId);
       this._settingsChangedId = null;
-      this._settings = null;
     }
+    this._settings = null;
 
     // Cancel any in-flight async D-Bus proxy creation to prevent stale
     // callbacks from firing after re-enable and leaking duplicate handlers
@@ -761,9 +852,10 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
         // Suppress errors during teardown if proxy was already invalidated
       }
       this._prepareForSleepId = null;
-      this._loginProxy = null;
     }
+    this._loginProxy = null;
 
+    this._gstBinaryPath = null;
     this._customGIcon = null;
     this._wasPlayingBeforeSleep = false;
   }
