@@ -21,6 +21,7 @@ NPM := npm
 JQ := jq
 GLIB_COMPILE_SCHEMAS := glib-compile-schemas
 GNOME_EXTENSIONS := gnome-extensions
+GJS := gjs
 
 # Files and Directories
 METADATA := metadata.json
@@ -56,13 +57,13 @@ ZIP_PATH = $(DIST_DIR)/$(ZIPNAME)
 # Targets
 # ---------------------------
 
-.PHONY: all check format format-check lint schemas clean build zip install
+.PHONY: all check format format-check lint test schemas clean build zip install
 
 all: zip
 
 # Check required commands
 check:
-	@for cmd in $(NPM) $(JQ) $(GLIB_COMPILE_SCHEMAS) $(GNOME_EXTENSIONS); do \
+	@for cmd in $(NPM) $(JQ) $(GLIB_COMPILE_SCHEMAS) $(GNOME_EXTENSIONS) $(GJS); do \
 		command -v $$cmd >/dev/null 2>&1 || { $(call log_error, "$$cmd is required but not installed."); exit 1; }; \
 	done
 
@@ -81,6 +82,11 @@ lint: check
 	@$(call log_info, "Running lint...")
 	$(NPM) run lint
 
+# Run standalone GJS defensive property and fuzz tests
+test: check
+	@$(call log_info, "Running GJS property and fuzz tests...")
+	$(NPM) test
+
 # Compile schemas
 schemas: check
 	@if [ -d "$(SCHEMAS_DIR)" ]; then \
@@ -94,11 +100,12 @@ clean:
 	rm -rf "$(DIST_DIR)"
 
 # Create zip package via gnome-extensions pack
-zip: lint schemas clean
+zip: lint test schemas clean
 	@$(call log_info, "Creating extension bundle via gnome-extensions pack...")
 	mkdir -p "$(DIST_DIR)"
 	$(GNOME_EXTENSIONS) pack . \
 		--force \
+		--extra-source=core \
 		--extra-source=icons \
 		--extra-source=LICENSE \
 		--schema="$(SCHEMA_XML)" \

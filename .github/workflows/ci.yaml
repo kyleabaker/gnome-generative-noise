@@ -25,13 +25,16 @@ jobs:
       - name: Install System Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y jq glib2.0-dev zip gnome-shell
+          sudo apt-get install -y jq glib2.0-dev zip gnome-shell gjs
 
       - name: Install NPM Dependencies
         run: npm ci
 
       - name: Check Code Formatting
         run: npm run format:check
+
+      - name: Run Defensive Property & Fuzz Tests
+        run: gjs -m tests/fuzz-config.js
 
       - name: Build Extension
         run: make -f tools/Makefile

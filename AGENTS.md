@@ -6,7 +6,7 @@ This document defines the coding standards, security requirements, architectural
 
 ## 1. Code Standards & JavaScript (GJS) Best Practices
 
-- **ES Modules (ESM):** All runtime scripts (`extension.js`, `prefs.js`) must be written using standard ECMAScript modules compatible with modern GNOME Shell (45+).
+- **ES Modules (ESM):** All runtime scripts (`extension.js`, `prefs.js`, `core/config.js`) must be written using standard ECMAScript modules compatible with modern GNOME Shell (45+).
 - **JSDoc Documentation:** Every class, method, and private helper function must be documented using clear JSDoc comments detailing parameters, return types, and visibility (`@private`).
 - **Strict Null/Undefined Hygiene:** Always validate object existence and schema defaults defensively before runtime property access.
 
@@ -14,20 +14,22 @@ This document defines the coding standards, security requirements, architectural
 
 ## 2. Security & Fuzzing Guidelines
 
-- **No Shell String Evaluation:** Never use `GLib.spawn_command_line_async` or shell-evaluated strings for executing system binaries or pipeline parameters. Always use array-based argument passing (`GLib.spawn_async`).
-- **Input Sanitization:** All values retrieved from `GSettings` (such as `noise-type` or `volume`) must be strictly validated against whitelist arrays and mathematical bounds before being passed to system APIs or process arguments.
+- **No Shell String Evaluation:** Never use `GLib.spawn_command_line_async` or shell-evaluated strings. Always spawn external binaries via `Gio.Subprocess` (or `Gio.SubprocessLauncher`) using pinned absolute binary paths and explicit `argv` arrays.
+- **Input Sanitization:** Enforce `<choices>` and `<range>` constraints in GSettings XML schemas and re-validate all values (`noise-type`, `icon-style`, `volume` via `Number.isFinite`) in JavaScript before constructing process arguments or file paths.
+- **Automated Boundary Verification:** Maintain and run the standalone GJS property and fuzz suite (`gjs -m tests/fuzz-config.js`) whenever modifying configuration catalogs, sanitization helpers, argument construction, or D-Bus `GVariant` decoders.
 
 ---
 
 ## 3. UI/UX & Accessibility (a11y) Standards
 
-- **GNOME HIG Compliance:** Widgets must adhere strictly to the GNOME Human Interface Guidelines, utilizing standard Libadwaita components in preferences windows and Shell Toolkit (`St`) widgets in panel extensions.
-- **Accessibility Labels:** All interactive `St.Button` and `PanelMenu.Button` instances must include explicit `accessibility_label` properties for screen reader (Orca) compatibility.
+- **GNOME HIG Compliance:** Utilize standard Libadwaita widgets (`Adw.ComboRow`, `Adw.ActionRow.add_suffix`) in `prefs.js` and `QuickSettings` / `PopupMenu` widgets (`setOrnament`) in `extension.js`.
+- **Accessibility Names:** All interactive Shell widgets must provide explicit `accessible_name` (`accessibleName`) properties, and `Adw.ActionRow` controls must bind `set_activatable_widget()` for Orca compatibility.
 
 ---
 
 ## 4. Lifecycle & Memory Management Rules
 
-- **Signal Disconnection:** Every signal connected via `.connect()` (on `GSettings`, `Gio.DBusProxy`, or custom objects) must have a corresponding `.disconnect()` call implemented inside the `disable()` lifecycle method.
+- **Signal Disconnection:** Every `.connect()` or `.connectObject()` on `GSettings`, `Gio.DBusProxy`, or Clutter/St widgets must be disconnected during `disable()` or widget `destroy()`.
+- **Async Cancellation:** Every async GIO operation (`Gio.DBusProxy.new_for_bus`, `Gio.Subprocess.wait_async`) must pass a dedicated `Gio.Cancellable` cancelled in `disable()` and verify `cancellable.is_cancelled()` upon completion.
 - **Resource Destruction:** Menu hierarchies, panel indicators, and custom layout boxes must be explicitly destroyed (`.destroy()`) on disable to prevent memory leaks in the GNOME Shell process.
-- **Orphan Prevention:** Background processes must be tracked by PID and sent a termination signal (`kill -15`) during disable or reload routines.
+- **Orphan Prevention:** Active `Gio.Subprocess` instances must be terminated on `disable()` and inside post-spawn error paths without leaking untracked handles.

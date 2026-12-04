@@ -9,8 +9,8 @@ This document outlines the architectural design, system interactions, process li
 The extension is engineered around three core principles:
 
 1. **Zero-Asset Procedural Synthesis:** No pre-recorded audio files (.mp3, .ogg) are stored on disk. All acoustic output is computed dynamically in real time via mathematical oscillators.
-2. **Process Isolation & Security:** Audio generation runs in an isolated, non-privileged background process supervised via `Gio.Subprocess`, preventing any blocking operations on the GNOME Shell main event loop.
-3. **Strict Memory & Signal Hygiene:** Every GSettings signal, D-Bus proxy watcher, and child process handle is explicitly registered and unbound during extension teardown (`disable()`), ensuring absolute zero memory leaks or zombie processes.
+2. **Process Isolation & Security:** Audio generation runs in an isolated, non-privileged background process supervised via `Gio.SubprocessLauncher` and `Gio.Subprocess`, preventing blocking operations on the GNOME Shell main event loop and pinning trusted system binary paths.
+3. **Strict Memory & Signal Hygiene:** Every GSettings signal, D-Bus proxy watcher, async `Gio.Cancellable`, timer source, and child process handle is explicitly registered and cleaned up during extension teardown (`disable()`), ensuring zero memory leaks or orphaned processes.
 
 ---
 
@@ -18,29 +18,43 @@ The extension is engineered around three core principles:
 
 The extension repository structure is organized as follows:
 
-`text
+```text
 gnome-generative-noise@kyleabaker.github.com/
 ├── metadata.json                                          # Extension manifest & GNOME version targets
 ├── extension.js                                           # Main runtime entry point, Quick Settings UI, and process watchdogs
 ├── prefs.js                                               # Libadwaita preferences configuration window
-├── stylesheet.css                                         # HIG-compliant styling for Quick Settings menu items
+├── stylesheet.css                                         # HIG-compliant namespaced styling for Quick Settings menu items
+├── core/
+│   └── config.js                                          # Shared Shell/GTK-independent catalogs, sanitizers, argv & GVariant helpers
 ├── icons/                                                 # Scalable SVG icon assets for multiple status icon styles
-└── schemas/
-    └── org.gnome.shell.extensions.com.github.kyleabaker.gnome-generative-noise.gschema.xml # Persistent user settings schema
-`
+├── schemas/
+│   └── org.gnome.shell.extensions.com.github.kyleabaker.gnome-generative-noise.gschema.xml # Constrained GSettings schema
+└── tests/
+    └── fuzz-config.js                                     # Standalone GJS property & boundary fuzzing harness (dev/CI only)
+```
 
 ---
 
 ## 3. Subsystem Architecture
 
-### A. Procedural Audio Engine (GStreamer Pipeline)
+### A. Shared Core Configuration (`core/config.js`)
+
+To adhere to DRY principles and preserve strict process isolation between `extension.js` (GNOME Shell compositor) and `prefs.js` (GTK4/Libadwaita subprocess), all shared data catalogs and pure validation logic reside in `core/config.js` with zero Shell or GTK imports:
+
+- Canonical `NOISE_PROFILES` and `ICON_OPTIONS` tables (untranslated keys/labels localized at runtime via `gettext`).
+- Prototype-safe `Map` and `Set` lookups (`ICON_MAP`, `VALID_ICON_STYLES`, `VALID_NOISE_TYPES`, `NOISE_SHORT_NAMES`).
+- Pure sanitization and builder helpers (`sanitizeNoiseType`, `sanitizeIconStyle`, `sanitizeVolume`, `resolveIconFilename`, `resolveIconGIcon`, `buildGstArgv`, `parsePrepareForSleepVariant`), continuously verified in CI by `gjs -m tests/fuzz-config.js`.
+
+### B. Procedural Audio Engine (GStreamer Pipeline)
 
 Instead of looping static buffers, the extension invokes GStreamer's mathematical sound source generator (`audiotestsrc`) piped directly into local audio hardware (`autoaudiosink`).
 
 - **Pipeline Structure:**
-  `bash
-gst-launch-1.0 audiotestsrc wave=<profile> ! volume volume=<level> ! autoaudiosink
-`
+
+```bash
+/usr/bin/gst-launch-1.0 audiotestsrc wave=<profile> ! volume volume=<level> ! autoaudiosink
+```
+
 - **Supported Profiles (Mapped via GStreamer Wave types):**
   - `white-noise` -> Equal energy per frequency (Bright hiss)
   - `pink-noise` -> Equal energy per octave (Balanced rain)
@@ -53,29 +67,30 @@ gst-launch-1.0 audiotestsrc wave=<profile> ! volume volume=<level> ! autoaudiosi
   - `triangle` -> Mellow rounded triangle tone
   - `ticks` -> Steady rhythmic pulse
 
-All profile type identifiers are validated against a compile-time whitelist (`VALID_NOISE_TYPES`) before being interpolated into the process argument vector.
+All profile type identifiers and volume multipliers are constrained at the GSettings XML schema layer (`<choices>` / `<range>`) and re-validated in JavaScript via `core/config.js` before being passed into the process argument vector.
 
-### B. Quick Settings Integration
+### C. Quick Settings Integration
 
 The extension integrates natively into the GNOME Shell Quick Settings panel using two GObject-registered classes:
 
-- **`GenerativeNoiseIndicator` (SystemIndicator):** Manages the top panel status tray icon (visible only during active playback) and instantiates the toggle widget. Registered via `Main.panel.statusArea.quickSettings.addExternalIndicator()`.
-- **`GenerativeNoiseToggle` (QuickMenuToggle):** A toggle button with an attached dropdown submenu. Clicking the toggle starts or stops playback. The submenu lists all available profiles with a checkmark on the active selection. The submenu header icon is also interactive, providing an additional playback toggle surface.
-- **Customizable Icons:** Users can select from multiple SVG icon styles (`medium-sharp`, `medium-wave`, `compact-sharp`, `compact-wave`, `solid-sharp`, `solid-centered`, or `default`) via GSettings. Icons are resolved from the extension bundle with fallback to a system theme icon.
+- **`GenerativeNoiseIndicator` (SystemIndicator):** Manages the top panel status tray icon (visible only during active playback) and instantiates the toggle widget. Registered defensively via `Main.panel?.statusArea?.quickSettings?.addExternalIndicator()`.
+- **`GenerativeNoiseToggle` (QuickMenuToggle):** A toggle button with an attached dropdown submenu. Clicking the toggle starts or stops playback. The submenu lists all available profiles using native `PopupMenu.Ornament.CHECK` indicators and the namespaced `.generative-noise-active-profile` CSS class. The submenu header icon also toggles playback on primary pointer click or touch end.
+- **Customizable Icons:** Users can select from multiple SVG icon styles (`medium-sharp`, `medium-wave`, `compact-sharp`, `compact-wave`, `solid-sharp`, `solid-centered`, or `default`) via GSettings. Icons are resolved lazily as `Gio.FileIcon` handles (without synchronous main-thread `query_exists()` calls) with fallback to `'audio-volume-high-symbolic'`.
 
-### C. Process Supervision & Watchdogs
+### D. Process Supervision & Watchdogs
 
 To guarantee system stability, background processes are managed robustly:
 
-- **Secure Spawning:** Utilizes `Gio.Subprocess` with array-based argument vectors rather than raw shell string evaluation, providing immunity to command injection vulnerabilities. Volume values are formatted with `toFixed(4)` to prevent floating-point precision artifacts from reaching the GStreamer property parser.
-- **Automatic Child Reaping:** `Gio.Subprocess.wait_async()` monitors the spawned process asynchronously. When the audio process exits (whether intentionally or due to a crash), the callback resets the panel UI state and clears internal references, preventing both UI desynchronization and zombie process accumulation.
+- **Secure Spawning:** Resolves `gst-launch-1.0` on demand against trusted root-owned system paths (`TRUSTED_GST_PATHS`) and spawns via `Gio.SubprocessLauncher` with `STDOUT_SILENCE | STDERR_SILENCE`, a sanitized `PATH`, and an explicit array-based `argv`. Volume updates while playing are debounced (`120ms`) via a tracked `GLib.timeout_add` source to prevent fork storms.
+- **Automatic Child Reaping & Safe Exit Decoding:** `Gio.Subprocess.wait_async()` monitors the spawned process with a dedicated `Gio.Cancellable`. Exit descriptions guard `proc.get_if_exited()` before calling `proc.get_exit_status()` to avoid `WIFEXITED` critical assertions on signal-terminated children.
 - **Stale Callback Guard:** When switching profiles during active playback, a new subprocess replaces the previous one. An identity comparison (`this._subprocess === activeSubprocess`) ensures that only the callback for the currently active subprocess updates UI state — stale callbacks from replaced subprocesses are silently discarded.
-- **Direct Signal Delivery:** Process termination uses `Gio.Subprocess.send_signal(15)` (SIGTERM) directly, avoiding the overhead and fragility of spawning a transient `kill` process.
+- **Direct Signal Delivery:** Process termination uses `Gio.Subprocess.send_signal(15)` (`SIGTERM`) during normal stops and `Gio.Subprocess.force_exit()` (`SIGKILL`) during extension disable or post-spawn error recovery.
 
-### D. Suspend & Resume Intelligence
+### E. Suspend & Resume Intelligence
 
 The extension binds to system sleep/resume notifications via the system D-Bus `org.freedesktop.login1` manager:
 
-- The D-Bus proxy is constructed asynchronously (`Gio.DBusProxy.new_for_bus()`) with a `Gio.Cancellable` to avoid blocking the GNOME Shell compositor main thread and to prevent stale callback races during rapid disable/enable cycles.
-- When `PrepareForSleep` emits a `true` (sleeping) signal while audio is playing, the extension gracefully terminates the active GStreamer stream and flags `_wasPlayingBeforeSleep = true`.
-- Upon waking (`false`), if the flag is set, the extension automatically restarts the procedural stream at the exact previous volume and noise profile.
+- The D-Bus proxy is constructed asynchronously (`Gio.DBusProxy.new_for_bus()`) with `DO_NOT_LOAD_PROPERTIES | DO_NOT_AUTO_START` and a per-invocation `Gio.Cancellable` verified upon completion to prevent stale callback races across rapid `disable()`/`enable()` cycles.
+- Incoming `PrepareForSleep` signal parameters are strictly validated against `GLib.VariantType('(b)')` via `parsePrepareForSleepVariant()` before unpacking.
+- When `PrepareForSleep` emits `true` (sleeping) while audio is playing, the extension terminates the active GStreamer stream and flags `_wasPlayingBeforeSleep = true`.
+- Upon waking (`false`), if the flag is set, the extension automatically restarts the procedural stream at the previous volume and noise profile.

@@ -1,6 +1,6 @@
 /**
  * @file extension.js
- * @brief GNOME Generative Noise - Quick Settings Integration & Extended Profiles
+ * @brief Generative Noise - Quick Settings Integration & Extended Profiles
  * @description Integrates procedural noise generation natively into the GNOME Shell
  *              Quick Settings menu with a comprehensive library of algorithmic sound profiles
  *              and customizable status icon variations.
@@ -13,144 +13,57 @@ import Clutter from 'gi://Clutter';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as QuickSettings from 'resource:///org/gnome/shell/ui/quickSettings.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
-import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
+import {
+  Extension,
+  gettext as _,
+} from 'resource:///org/gnome/shell/extensions/extension.js';
+import {
+  DEFAULT_NOISE_SHORT_NAME,
+  MENU_HEADER_SUBTITLE,
+  MENU_HEADER_TITLE,
+  NOISE_PROFILES,
+  NOISE_SHORT_NAMES,
+  SANITIZED_SUBPROCESS_PATH,
+  SIGTERM,
+  TRUSTED_GST_PATHS,
+  VALID_ICON_STYLES,
+  VALID_NOISE_TYPES,
+  VOLUME_RESTART_DEBOUNCE_MS,
+  buildGstArgv,
+  parsePrepareForSleepVariant,
+  resolveIconGIcon,
+  sanitizeIconStyle,
+  sanitizeNoiseType,
+  sanitizeVolume,
+} from './core/config.js';
 
 /**
- * Mapping table associating user-selectable icon style keys to their corresponding
- * SVG asset filenames stored within the extension bundle.
- * @type {Object.<string, string>}
- */
-const ICON_MAP = {
-  'medium-sharp': 'generative-noise-medium-sharp-symbolic.svg',
-  'medium-wave': 'generative-noise-medium-wave-symbolic.svg',
-  'compact-sharp': 'generative-noise-compact-sharp-symbolic.svg',
-  'compact-wave': 'generative-noise-compact-wave-symbolic.svg',
-  'solid-sharp': 'generative-noise-solid-sharp-symbolic.svg',
-  'solid-centered': 'generative-noise-solid-centered-symbolic.svg',
-  default: 'generative-noise-symbolic.svg',
-};
-
-/**
- * Set of validated icon style keys to safeguard against invalid configuration states.
- * @type {Set<string>}
- */
-const VALID_ICON_STYLES = new Set(Object.keys(ICON_MAP));
-
-/**
- * Canonical list of supported algorithmic noise profiles and tone generators.
- * This serves as the single source of truth for both UI menu construction and
- * GSettings input validation (defense-in-depth against invalid profile strings).
- * @type {Array<{name: string, shortName: string, type: string}>}
- */
-const NOISE_PROFILES = [
-  {
-    name: 'White Noise (Bright Hiss)',
-    shortName: 'White Noise',
-    type: 'white-noise',
-  },
-  {
-    name: 'Pink Noise (Balanced Rain)',
-    shortName: 'Pink Noise',
-    type: 'pink-noise',
-  },
-  {
-    name: 'Brown Noise (Deep Rumble)',
-    shortName: 'Brown Noise',
-    type: 'red-noise',
-  },
-  {
-    name: 'Blue Noise (High Hiss)',
-    shortName: 'Blue Noise',
-    type: 'blue-noise',
-  },
-  {
-    name: 'Gaussian Noise (Pure Static)',
-    shortName: 'Gaussian Noise',
-    type: 'gaussian-noise',
-  },
-  {
-    name: 'Pure Tone (Sine Wave 440Hz)',
-    shortName: 'Pure Tone (Sine)',
-    type: 'sine',
-  },
-  {
-    name: 'Retro Buzz (Square Wave)',
-    shortName: 'Retro Buzz (Square)',
-    type: 'square',
-  },
-  {
-    name: 'Synth Texture (Sawtooth Wave)',
-    shortName: 'Synth Texture (Saw)',
-    type: 'saw',
-  },
-  {
-    name: 'Soft Tone (Triangle Wave)',
-    shortName: 'Soft Tone (Triangle)',
-    type: 'triangle',
-  },
-  {
-    name: 'Rhythmic Ticks (Clock/Metronome)',
-    shortName: 'Rhythmic Ticks',
-    type: 'ticks',
-  },
-];
-
-/**
- * Whitelist set of valid noise type identifiers, derived from NOISE_PROFILES.
- * Used for strict input validation of GSettings values before process argument construction.
- * @type {Set<string>}
- */
-const VALID_NOISE_TYPES = new Set(NOISE_PROFILES.map((p) => p.type));
-
-/**
- * Derived lookup map from noise type identifiers to abbreviated display names
- * for space-constrained UI elements (e.g. Quick Settings toggle title).
- * @type {Map<string, string>}
- */
-const NOISE_SHORT_NAMES = new Map(
-  NOISE_PROFILES.map((p) => [p.type, p.shortName])
-);
-
-/**
- * Trusted root-owned system locations for the GStreamer CLI binary.
- * Checked in order on demand to avoid resolving user-writable $PATH directories.
- * @type {string[]}
- */
-const TRUSTED_GST_PATHS = [
-  '/usr/bin/gst-launch-1.0',
-  '/bin/gst-launch-1.0',
-  '/run/current-system/sw/bin/gst-launch-1.0',
-  '/usr/local/bin/gst-launch-1.0',
-];
-
-/**
- * Sanitized system PATH assigned to the GStreamer subprocess environment.
+ * Namespaced CSS class applied to the active noise profile menu item.
  * @type {string}
  */
-const SANITIZED_SUBPROCESS_PATH = '/usr/bin:/bin:/run/current-system/sw/bin';
-
-/**
- * Expected GLib.VariantType for systemd-logind PrepareForSleep signals.
- * @type {GLib.VariantType}
- */
-const PREPARE_FOR_SLEEP_VARIANT_TYPE = new GLib.VariantType('(b)');
+const ACTIVE_PROFILE_STYLE_CLASS = 'generative-noise-active-profile';
 
 /**
  * @class GenerativeNoiseToggle
  * @brief Quick settings menu toggle component representing the noise generator state.
  */
 const GenerativeNoiseToggle = GObject.registerClass(
+  {
+    GTypeName: 'GenerativeNoiseToggle',
+  },
   class GenerativeNoiseToggle extends QuickSettings.QuickMenuToggle {
     /**
      * Initializes the quick menu toggle item, binds click events, and constructs the submenu.
      * @param {GnomeGenerativeNoiseExtension} extension - Reference to the main extension instance.
+     * @returns {void}
+     * @private
      */
     _init(extension) {
       super._init({
         title: extension._currentNoiseName,
         gicon: extension._customGIcon,
         toggleMode: true,
-        accessibleName: 'GNOME Generative Noise',
+        accessibleName: _('Generative Noise'),
       });
 
       this._extension = extension;
@@ -174,34 +87,26 @@ const GenerativeNoiseToggle = GObject.registerClass(
         this
       );
 
-      // Build the native submenu header with current icon and branding
+      // Build the native submenu header with current icon and localized branding
       this.menu.setHeader(
         extension._customGIcon,
-        'Generative Noise',
-        'Select Profile'
+        _(MENU_HEADER_TITLE),
+        _(MENU_HEADER_SUBTITLE)
       );
 
       // Make the submenu header icon interactive to toggle playback on/off
       this._connectHeaderIcon();
 
       /**
-       * Map of noise type identifiers to their corresponding PopupMenuItem instances.
-       * @type {Object.<string, PopupMenu.PopupMenuItem>}
+       * Prototype-safe map of noise type identifiers to their PopupMenuItem instances.
+       * @type {Map<string, PopupMenu.PopupMenuItem>}
        * @private
        */
-      this._menuItems = {};
-
-      /**
-       * Map of noise type identifiers to their full descriptive menu label strings.
-       * @type {Object.<string, string>}
-       * @private
-       */
-      this._profileLabels = {};
+      this._menuItems = new Map();
 
       // Populate submenu options from the canonical profiles constant
       NOISE_PROFILES.forEach((profile) => {
-        const menuItem = new PopupMenu.PopupMenuItem(profile.name);
-        this._profileLabels[profile.type] = profile.name;
+        const menuItem = new PopupMenu.PopupMenuItem(_(profile.name));
 
         menuItem.connectObject(
           'activate',
@@ -211,7 +116,7 @@ const GenerativeNoiseToggle = GObject.registerClass(
           this
         );
         this.menu.addMenuItem(menuItem);
-        this._menuItems[profile.type] = menuItem;
+        this._menuItems.set(profile.type, menuItem);
       });
     }
 
@@ -227,7 +132,7 @@ const GenerativeNoiseToggle = GObject.registerClass(
         const actor = this.menu._headerIcon;
         actor.reactive = true;
         actor.track_hover = true;
-        actor.accessible_name = 'Toggle Generative Noise Playback';
+        actor.accessible_name = _('Toggle Generative Noise Playback');
         this._headerIconActor = actor;
         this._headerIconSignalId = actor.connect(
           'button-release-event',
@@ -280,41 +185,49 @@ const GenerativeNoiseToggle = GObject.registerClass(
       this.gicon = gicon;
       if (this.menu) {
         this._disconnectHeaderIcon();
-        this.menu.setHeader(gicon, 'Generative Noise', 'Select Profile');
+        this.menu.setHeader(
+          gicon,
+          _(MENU_HEADER_TITLE),
+          _(MENU_HEADER_SUBTITLE)
+        );
         this._connectHeaderIcon();
       }
     }
 
     /**
-     * Updates the toggle button state, active checkmarks, and styling.
+     * Updates the toggle button state, native menu ornaments, and active styling.
      * @param {boolean} isPlaying - Current audio stream execution status.
-     * @param {string} noiseName - Human-readable name of the active noise profile.
+     * @param {string} noiseName - Localized display name of the active noise profile.
      * @param {string} noiseType - Machine-readable identifier of the active profile.
+     * @returns {void}
      */
     updateState(isPlaying, noiseName, noiseType) {
       this.checked = isPlaying;
       this.title = noiseName;
 
-      // Refresh submenu checkmarks and active styling classes
-      for (const [type, item] of Object.entries(this._menuItems)) {
+      // Refresh submenu check ornaments and active styling classes
+      for (const [type, item] of this._menuItems.entries()) {
         if (item) {
-          const baseName = this._profileLabels[type] || '';
-          if (type === noiseType) {
-            item.label.text = `✓  ${baseName}`;
-            item.add_style_class_name('active-profile');
+          const isActive = type === noiseType;
+          item.setOrnament(
+            isActive ? PopupMenu.Ornament.CHECK : PopupMenu.Ornament.NONE
+          );
+          if (isActive) {
+            item.add_style_class_name(ACTIVE_PROFILE_STYLE_CLASS);
           } else {
-            item.label.text = baseName;
-            item.remove_style_class_name('active-profile');
+            item.remove_style_class_name(ACTIVE_PROFILE_STYLE_CLASS);
           }
         }
       }
     }
 
     /**
-     * Cleans up signal handlers and extension references upon widget destruction.
+     * Cleans up signal handlers, menu references, and extension pointers on destruction.
+     * @returns {void}
      */
     destroy() {
       this._disconnectHeaderIcon();
+      this._menuItems.clear();
       super.destroy();
       this._extension = null;
     }
@@ -326,10 +239,15 @@ const GenerativeNoiseToggle = GObject.registerClass(
  * @brief Manages the top panel system tray indicator and links it with the Quick Settings menu.
  */
 const GenerativeNoiseIndicator = GObject.registerClass(
+  {
+    GTypeName: 'GenerativeNoiseIndicator',
+  },
   class GenerativeNoiseIndicator extends QuickSettings.SystemIndicator {
     /**
      * Initializes the status indicator and instantiates the managed QuickToggle.
      * @param {GnomeGenerativeNoiseExtension} extension - Reference to the main extension instance.
+     * @returns {void}
+     * @private
      */
     _init(extension) {
       super._init();
@@ -346,7 +264,8 @@ const GenerativeNoiseIndicator = GObject.registerClass(
 
     /**
      * Updates icon instances across both the top panel indicator and quick toggle.
-     * @param {Gio.FileIcon} gicon - The icon reference to apply.
+     * @param {Gio.Icon} gicon - The resolved file or themed icon instance to apply.
+     * @returns {void}
      */
     updateIcon(gicon) {
       if (this._indicator) {
@@ -360,19 +279,25 @@ const GenerativeNoiseIndicator = GObject.registerClass(
     /**
      * Synchronizes overall indicator visibility and toggle state.
      * @param {boolean} isPlaying - Playback active state.
-     * @param {string} noiseName - Selected noise profile display name.
+     * @param {string} noiseName - Selected noise profile localized display name.
      * @param {string} noiseType - Selected noise profile key.
+     * @returns {void}
      */
     updateIndicatorState(isPlaying, noiseName, noiseType) {
-      this.quickToggle.updateState(isPlaying, noiseName, noiseType);
-      this._indicator.visible = isPlaying;
+      this.quickToggle?.updateState(isPlaying, noiseName, noiseType);
+      if (this._indicator) {
+        this._indicator.visible = isPlaying;
+      }
     }
 
     /**
      * Cleans up quick settings items upon destruction.
+     * @returns {void}
      */
     destroy() {
       this.quickSettingsItems.forEach((item) => item.destroy());
+      this.quickToggle = null;
+      this._indicator = null;
       super.destroy();
     }
   }
@@ -390,19 +315,15 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
    * @returns {void}
    */
   enable() {
-    this._settings = this.getSettings(
-      'org.gnome.shell.extensions.com.github.kyleabaker.gnome-generative-noise'
-    );
+    this._settings = this.getSettings();
 
     // Resolve user icon style preference with fallback validation
-    const rawIconStyle = this._settings.get_string('icon-style');
-    this._currentIconStyle = VALID_ICON_STYLES.has(rawIconStyle)
-      ? rawIconStyle
-      : 'medium-sharp';
-
+    this._currentIconStyle = sanitizeIconStyle(
+      this._settings.get_string('icon-style')
+    );
     this._customGIcon = this._resolveIcon(this._currentIconStyle);
 
-    // Initialize state flags and identifiers
+    // Initialize state flags and resource handles
     this._isPlaying = false;
     this._subprocess = null;
     this._gstBinaryPath = null;
@@ -414,19 +335,11 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
     this._proxyCreationCancellable = null;
     this._volumeRestartTimeoutId = null;
 
-    // Validate and load noise profile type against the canonical whitelist
-    const rawNoiseType = this._settings.get_string('noise-type');
-    this._currentNoiseType = VALID_NOISE_TYPES.has(rawNoiseType)
-      ? rawNoiseType
-      : 'white-noise';
-
-    // Validate and clamp volume multiplier to safe finite bounds [0.0, 1.0]
-    const rawVolume = this._settings.get_double('volume');
-    this._currentVolume =
-      typeof rawVolume === 'number' && Number.isFinite(rawVolume)
-        ? Math.max(0.0, Math.min(1.0, rawVolume))
-        : 0.7;
-
+    // Validate and load noise profile type and volume bounds via core/config.js
+    this._currentNoiseType = sanitizeNoiseType(
+      this._settings.get_string('noise-type')
+    );
+    this._currentVolume = sanitizeVolume(this._settings.get_double('volume'));
     this._currentNoiseName = this._getDisplayName(this._currentNoiseType);
 
     // Register Quick Settings system indicator defensively
@@ -460,14 +373,14 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
         } else if (key === 'volume') {
           const newVol = settings.get_double('volume');
           if (typeof newVol === 'number' && Number.isFinite(newVol)) {
-            this._currentVolume = Math.max(0.0, Math.min(1.0, newVol));
+            this._currentVolume = sanitizeVolume(newVol);
             if (this._isPlaying) {
               if (this._volumeRestartTimeoutId) {
                 GLib.Source.remove(this._volumeRestartTimeoutId);
               }
               this._volumeRestartTimeoutId = GLib.timeout_add(
                 GLib.PRIORITY_DEFAULT,
-                120,
+                VOLUME_RESTART_DEBOUNCE_MS,
                 () => {
                   this._volumeRestartTimeoutId = null;
                   if (this._isPlaying) {
@@ -483,9 +396,7 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
           if (VALID_ICON_STYLES.has(newStyle)) {
             this._currentIconStyle = newStyle;
             this._customGIcon = this._resolveIcon(newStyle);
-            if (this._indicator) {
-              this._indicator.updateIcon(this._customGIcon);
-            }
+            this._indicator?.updateIcon(this._customGIcon);
           }
         }
       }
@@ -496,22 +407,13 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
   }
 
   /**
-   * Resolves a Gio.FileIcon reference from an icon style key without synchronous I/O.
+   * Resolves a Gio.Icon reference from an icon style key without synchronous I/O.
    * @param {string} styleKey - The configuration key for the icon style.
-   * @returns {Gio.Icon} The resolved icon instance.
+   * @returns {Gio.Icon} The resolved file or themed fallback icon instance.
    * @private
    */
   _resolveIcon(styleKey) {
-    const filename = VALID_ICON_STYLES.has(styleKey)
-      ? ICON_MAP[styleKey]
-      : ICON_MAP['medium-sharp'];
-    const iconFile = this.dir.resolve_relative_path(
-      `icons/scalable/status/${filename}`
-    );
-
-    return iconFile
-      ? new Gio.FileIcon({ file: iconFile })
-      : Gio.icon_new_for_string('audio-volume-high-symbolic');
+    return resolveIconGIcon(this.dir, styleKey);
   }
 
   /**
@@ -551,14 +453,14 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
   }
 
   /**
-   * Maps an internal noise profile type key to its abbreviated display name,
+   * Maps an internal noise profile type key to its localized abbreviated display name,
    * derived from the canonical NOISE_PROFILES constant via NOISE_SHORT_NAMES.
    * @param {string} type - Machine identifier for the noise profile.
-   * @returns {string} Abbreviated display title for space-constrained UI.
+   * @returns {string} Localized abbreviated display title for space-constrained UI.
    * @private
    */
   _getDisplayName(type) {
-    return NOISE_SHORT_NAMES.get(type) ?? 'White Noise';
+    return _(NOISE_SHORT_NAMES.get(type) ?? DEFAULT_NOISE_SHORT_NAME);
   }
 
   /**
@@ -593,8 +495,10 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
           '[GenerativeNoise] Trusted gst-launch-1.0 binary not found.'
         );
         Main.notifyError(
-          'Generative Noise',
-          'GStreamer tool "gst-launch-1.0" is missing. Please install gstreamer1.0-tools.'
+          _('Generative Noise'),
+          _(
+            'GStreamer tool "gst-launch-1.0" is missing. Please install gstreamer1.0-tools.'
+          )
         );
         this._stopAudioStream(true);
         return;
@@ -608,25 +512,13 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
         );
       }
 
-      this._currentVolume = Number.isFinite(this._currentVolume)
-        ? Math.max(0.0, Math.min(1.0, this._currentVolume))
-        : 0.7;
+      this._currentVolume = sanitizeVolume(this._currentVolume);
 
-      // Construct GStreamer pipeline as array-based argv (per AGENTS.md §2).
-      // Property assignments use gst-launch key=value syntax within single
-      // argv elements; values are pre-validated against whitelists and bounds.
-      // Volume uses toFixed(4) to prevent floating-point precision artifacts
-      // (e.g. 0.30000000000000004) from reaching the GStreamer property parser.
-      const argv = [
+      const argv = buildGstArgv(
         gstBinaryPath,
-        'audiotestsrc',
-        `wave=${this._currentNoiseType}`,
-        '!',
-        'volume',
-        `volume=${this._currentVolume.toFixed(4)}`,
-        '!',
-        'autoaudiosink',
-      ];
+        this._currentNoiseType,
+        this._currentVolume
+      );
 
       const launcher = Gio.SubprocessLauncher.new(
         Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE
@@ -637,9 +529,7 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
       this._isPlaying = true;
       this._syncIndicator();
 
-      // Monitor subprocess lifecycle asynchronously. Gio.Subprocess handles
-      // child reaping automatically, preventing the zombie process leaks
-      // inherent to the GLib.spawn_async + DO_NOT_REAP_CHILD pattern.
+      // Monitor subprocess lifecycle asynchronously with cancellation support
       const activeSubprocess = this._subprocess;
       const waitCancellable = new Gio.Cancellable();
       this._waitCancellable = waitCancellable;
@@ -669,8 +559,8 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
     } catch (e) {
       console.error(`[GenerativeNoise] Stream execution failed: ${e.message}`);
       Main.notifyError(
-        'Generative Noise',
-        'Could not initialize procedural audio stream.'
+        _('Generative Noise'),
+        _('Could not initialize procedural audio stream.')
       );
       this._stopAudioStream(true);
     }
@@ -718,7 +608,7 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
         if (forceImmediate) {
           procToStop.force_exit();
         } else {
-          procToStop.send_signal(15); // SIGTERM
+          procToStop.send_signal(SIGTERM);
         }
       } catch (e) {
         // Process may have already exited naturally before signal delivery
@@ -782,18 +672,19 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
             this._prepareForSleepId = this._loginProxy.connect(
               'g-signal',
               (_proxy, _senderName, signalName, parameters) => {
-                if (
-                  signalName === 'PrepareForSleep' &&
-                  parameters?.is_of_type(PREPARE_FOR_SLEEP_VARIANT_TYPE)
-                ) {
-                  const [isSleeping] = parameters.deepUnpack();
-                  if (isSleeping && this._isPlaying) {
-                    this._stopAudioStream();
-                    this._wasPlayingBeforeSleep = true;
-                  } else if (!isSleeping && this._wasPlayingBeforeSleep) {
-                    this._wasPlayingBeforeSleep = false;
-                    this._startAudioStream();
-                  }
+                if (signalName !== 'PrepareForSleep') {
+                  return;
+                }
+                const isSleeping = parsePrepareForSleepVariant(parameters);
+                if (isSleeping === null) {
+                  return;
+                }
+                if (isSleeping && this._isPlaying) {
+                  this._stopAudioStream();
+                  this._wasPlayingBeforeSleep = true;
+                } else if (!isSleeping && this._wasPlayingBeforeSleep) {
+                  this._wasPlayingBeforeSleep = false;
+                  this._startAudioStream();
                 }
               }
             );
@@ -816,7 +707,7 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
 
   /**
    * Extension deactivation routine. Cleans up audio streams, disconnects settings
-   * listeners, unbinds D-Bus proxies, and destroys UI elements.
+   * listeners, unbinds D-Bus proxies, and destroys UI elements unconditionally.
    * @returns {void}
    */
   disable() {
@@ -834,8 +725,8 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
 
     if (this._settings && this._settingsChangedId) {
       this._settings.disconnect(this._settingsChangedId);
-      this._settingsChangedId = null;
     }
+    this._settingsChangedId = null;
     this._settings = null;
 
     // Cancel any in-flight async D-Bus proxy creation to prevent stale
@@ -851,12 +742,16 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
       } catch {
         // Suppress errors during teardown if proxy was already invalidated
       }
-      this._prepareForSleepId = null;
     }
+    this._prepareForSleepId = null;
     this._loginProxy = null;
 
     this._gstBinaryPath = null;
     this._customGIcon = null;
+    this._currentIconStyle = null;
+    this._currentNoiseType = null;
+    this._currentNoiseName = null;
+    this._currentVolume = null;
     this._wasPlayingBeforeSleep = false;
   }
 }

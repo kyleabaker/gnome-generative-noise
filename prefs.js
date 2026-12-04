@@ -1,9 +1,9 @@
 /**
  * @file prefs.js
- * @brief Preferences window for GNOME Generative Noise (Libadwaita)
+ * @brief Preferences window for Generative Noise (Libadwaita)
  * @description Provides a native, HIG-compliant settings panel for configuring
  *              all procedural noise algorithms, output volume, and icon styles
- *              using consistent Adw.ComboRow implementations with visual previews.
+ *              using unified Adw.ComboRow bindings with visual previews.
  */
 
 import Adw from 'gi://Adw';
@@ -14,13 +14,56 @@ import {
   ExtensionPreferences,
   gettext as _,
 } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
+import {
+  ICON_OPTIONS,
+  MAX_VOLUME,
+  MIN_VOLUME,
+  NOISE_PROFILES,
+  resolveIconGIcon,
+} from './core/config.js';
 
 /**
- * @class IconOptionItem
- * @brief Custom GObject data model representing an icon style option with its associated GIcon.
+ * Default width in pixels for the preferences window.
+ * @type {number}
  */
-const IconOptionItem = GObject.registerClass(
+const PREFS_DEFAULT_WIDTH = 780;
+
+/**
+ * Default height in pixels for the preferences window.
+ * @type {number}
+ */
+const PREFS_DEFAULT_HEIGHT = 620;
+
+/**
+ * Keyboard step increment for the volume slider adjustment.
+ * @type {number}
+ */
+const VOLUME_STEP_INCREMENT = 0.05;
+
+/**
+ * Page increment for the volume slider adjustment.
+ * @type {number}
+ */
+const VOLUME_PAGE_INCREMENT = 0.1;
+
+/**
+ * Requested width in pixels for the volume slider widget.
+ * @type {number}
+ */
+const VOLUME_SCALE_WIDTH = 220;
+
+/**
+ * @class ChoiceOptionItem
+ * @extends GObject.Object
+ * @brief Unified GObject data model representing a selectable preferences option
+ *        with an optional preview GIcon.
+ * @property {string} key - Validated GSettings string identifier.
+ * @property {string} label - Localized display title for the preferences dropdown.
+ * @property {Gio.Icon|null} gicon - Optional preview icon displayed in the Adw.ComboRow factory.
+ */
+const ChoiceOptionItem = GObject.registerClass(
   {
+    GTypeName: 'GenerativeNoiseChoiceOptionItem',
     Properties: {
       key: GObject.ParamSpec.string(
         'key',
@@ -39,40 +82,124 @@ const IconOptionItem = GObject.registerClass(
       gicon: GObject.ParamSpec.object(
         'gicon',
         'GIcon',
-        'Associated icon file reference',
+        'Optional associated icon reference',
         GObject.ParamFlags.READWRITE | GObject.ParamFlags.CONSTRUCT_ONLY,
         Gio.Icon.$gtype
       ),
     },
   },
-  class IconOptionItem extends GObject.Object {}
+  class ChoiceOptionItem extends GObject.Object {}
 );
 
 /**
- * @class NoiseProfileItem
- * @brief Custom GObject data model representing a noise profile algorithm option.
+ * Creates a Gtk.SignalListItemFactory for ChoiceOptionItem models with optional icon previews.
+ * @param {boolean} showIcon - Whether to render each item's gicon beside its label.
+ * @returns {Gtk.SignalListItemFactory} Configured list item factory.
+ * @private
  */
-const NoiseProfileItem = GObject.registerClass(
-  {
-    Properties: {
-      key: GObject.ParamSpec.string(
-        'key',
-        'Key',
-        'Configuration key',
-        GObject.ParamFlags.READWRITE | GObject.ParamFlags.CONSTRUCT_ONLY,
-        ''
-      ),
-      label: GObject.ParamSpec.string(
-        'label',
-        'Label',
-        'Display label',
-        GObject.ParamFlags.READWRITE | GObject.ParamFlags.CONSTRUCT_ONLY,
-        ''
-      ),
-    },
-  },
-  class NoiseProfileItem extends GObject.Object {}
-);
+function createChoiceListFactory(showIcon) {
+  const factory = new Gtk.SignalListItemFactory();
+
+  factory.connect('setup', (_factory, listItem) => {
+    if (showIcon) {
+      const box = new Gtk.Box({
+        orientation: Gtk.Orientation.HORIZONTAL,
+        spacing: 12,
+        margin_start: 12,
+        margin_end: 12,
+        margin_top: 8,
+        margin_bottom: 8,
+      });
+      const image = new Gtk.Image({
+        pixel_size: 16,
+        valign: Gtk.Align.CENTER,
+      });
+      const label = new Gtk.Label({
+        xalign: 0.0,
+        valign: Gtk.Align.CENTER,
+        hexpand: true,
+      });
+      box.append(image);
+      box.append(label);
+      listItem.set_child(box);
+    } else {
+      const label = new Gtk.Label({
+        xalign: 0.0,
+        valign: Gtk.Align.CENTER,
+        margin_start: 12,
+        margin_end: 12,
+        margin_top: 8,
+        margin_bottom: 8,
+      });
+      listItem.set_child(label);
+    }
+  });
+
+  factory.connect('bind', (_factory, listItem) => {
+    const item = listItem.get_item();
+    if (!item) return;
+
+    if (showIcon) {
+      const box = listItem.get_child();
+      const image = box?.get_first_child();
+      const label = image?.get_next_sibling();
+      if (image && label) {
+        image.set_from_gicon(item.gicon);
+        label.set_text(item.label);
+      }
+    } else {
+      const label = listItem.get_child();
+      label?.set_text(item.label);
+    }
+  });
+
+  return factory;
+}
+
+/**
+ * Synchronizes an Adw.ComboRow bidirectionally with a string GSettings key.
+ * Resets invalid stored values to schema defaults and returns the settings signal ID
+ * so callers can disconnect cleanly on window close/destroy.
+ * @param {Adw.ComboRow} row - Target ComboRow populated with ChoiceOptionItem models.
+ * @param {Gio.Settings} settings - Extension GSettings instance.
+ * @param {string} key - GSettings string key name.
+ * @param {Array<{key: string}>} options - Ordered option list matching the ComboRow model.
+ * @returns {number} Connected GSettings signal handler ID.
+ * @private
+ */
+function bindStringComboRow(row, settings, key, options) {
+  const syncFromSettings = () => {
+    const currentValue = settings.get_string(key);
+    const currentIndex = options.findIndex((opt) => opt.key === currentValue);
+    if (currentIndex !== -1) {
+      if (row.get_selected() !== currentIndex) {
+        row.set_selected(currentIndex);
+      }
+    } else {
+      settings.reset(key);
+      const resetValue = settings.get_string(key);
+      const resetIndex = options.findIndex((opt) => opt.key === resetValue);
+      row.set_selected(resetIndex !== -1 ? resetIndex : 0);
+    }
+  };
+
+  syncFromSettings();
+
+  row.connect('notify::selected', (comboRow) => {
+    const selectedItem = comboRow.get_selected_item();
+    if (selectedItem && settings.get_string(key) !== selectedItem.key) {
+      settings.set_string(key, selectedItem.key);
+    }
+  });
+
+  return settings.connect(`changed::${key}`, () => {
+    const updatedValue = settings.get_string(key);
+    const updatedIndex = options.findIndex((opt) => opt.key === updatedValue);
+    if (updatedIndex !== -1 && row.get_selected() !== updatedIndex) {
+      row.set_selected(updatedIndex);
+    }
+  });
+}
 
 /**
  * @class GenerativeNoisePreferences
@@ -82,15 +209,14 @@ export default class GenerativeNoisePreferences extends ExtensionPreferences {
   /**
    * Constructs the preferences window UI hierarchy conforming to Libadwaita HIG.
    * @param {Adw.PreferencesWindow} window - The preference window instance.
+   * @returns {void}
    */
   fillPreferencesWindow(window) {
-    window.set_default_size(780, 620);
+    window.set_default_size(PREFS_DEFAULT_WIDTH, PREFS_DEFAULT_HEIGHT);
 
-    const settings = this.getSettings(
-      'org.gnome.shell.extensions.com.github.kyleabaker.gnome-generative-noise'
-    );
-
+    const settings = this.getSettings();
     const page = new Adw.PreferencesPage();
+    const settingsSignalIds = [];
 
     // Group 1: Audio & Playback Settings
     const audioGroup = new Adw.PreferencesGroup({
@@ -101,53 +227,25 @@ export default class GenerativeNoisePreferences extends ExtensionPreferences {
     });
     page.add(audioGroup);
 
-    // Complete Noise Profile Definitions (All 10 profiles)
-    const noiseProfiles = [
-      { key: 'white-noise', label: _('White Noise (Bright Hiss)') },
-      { key: 'pink-noise', label: _('Pink Noise (Balanced Rain)') },
-      { key: 'red-noise', label: _('Brown Noise (Deep Rumble)') },
-      { key: 'blue-noise', label: _('Blue Noise (High Hiss)') },
-      { key: 'gaussian-noise', label: _('Gaussian Noise (Pure Static)') },
-      { key: 'sine', label: _('Pure Tone (Sine Wave 440Hz)') },
-      { key: 'square', label: _('Retro Buzz (Square Wave)') },
-      { key: 'saw', label: _('Synth Texture (Sawtooth Wave)') },
-      { key: 'triangle', label: _('Soft Tone (Triangle Wave)') },
-      { key: 'ticks', label: _('Rhythmic Ticks (Clock/Metronome)') },
-    ];
+    const noiseOptions = NOISE_PROFILES.map((profile) => ({
+      key: profile.type,
+      label: _(profile.name),
+    }));
 
     const noiseStore = new Gio.ListStore({
-      item_type: NoiseProfileItem.$gtype,
+      item_type: ChoiceOptionItem.$gtype,
     });
-    noiseProfiles.forEach((profile) => {
+    noiseOptions.forEach((profile) => {
       noiseStore.append(
-        new NoiseProfileItem({
+        new ChoiceOptionItem({
           key: profile.key,
           label: profile.label,
+          gicon: null,
         })
       );
     });
 
-    const noiseFactory = new Gtk.SignalListItemFactory();
-    noiseFactory.connect('setup', (_, listItem) => {
-      const label = new Gtk.Label({
-        xalign: 0.0,
-        valign: Gtk.Align.CENTER,
-        margin_start: 12,
-        margin_end: 12,
-        margin_top: 8,
-        margin_bottom: 8,
-      });
-      listItem.set_child(label);
-    });
-
-    noiseFactory.connect('bind', (_, listItem) => {
-      const label = listItem.get_child();
-      const item = listItem.get_item();
-      if (label && item) {
-        label.set_text(item.label);
-      }
-    });
-
+    const noiseFactory = createChoiceListFactory(false);
     const profileRow = new Adw.ComboRow({
       title: _('Default Noise Profile'),
       subtitle: _('Select the startup algorithm spectrum'),
@@ -156,34 +254,9 @@ export default class GenerativeNoisePreferences extends ExtensionPreferences {
       list_factory: noiseFactory,
     });
 
-    const currentType = settings.get_string('noise-type');
-    const currentIndex = noiseProfiles.findIndex((p) => p.key === currentType);
-    if (currentIndex !== -1) {
-      profileRow.set_selected(currentIndex);
-    } else {
-      settings.reset('noise-type');
-      profileRow.set_selected(0);
-    }
-
-    profileRow.connect('notify::selected', (row) => {
-      const selectedItem = row.get_selected_item();
-      if (
-        selectedItem &&
-        settings.get_string('noise-type') !== selectedItem.key
-      ) {
-        settings.set_string('noise-type', selectedItem.key);
-      }
-    });
-
-    let noiseChangedId = settings.connect('changed::noise-type', () => {
-      const updatedType = settings.get_string('noise-type');
-      const updatedIndex = noiseProfiles.findIndex(
-        (p) => p.key === updatedType
-      );
-      if (updatedIndex !== -1 && profileRow.get_selected() !== updatedIndex) {
-        profileRow.set_selected(updatedIndex);
-      }
-    });
+    settingsSignalIds.push(
+      bindStringComboRow(profileRow, settings, 'noise-type', noiseOptions)
+    );
     audioGroup.add(profileRow);
 
     // Volume Adjustment Row
@@ -195,14 +268,14 @@ export default class GenerativeNoisePreferences extends ExtensionPreferences {
     const volumeScale = new Gtk.Scale({
       orientation: Gtk.Orientation.HORIZONTAL,
       adjustment: new Gtk.Adjustment({
-        lower: 0.0,
-        upper: 1.0,
-        step_increment: 0.05,
-        page_increment: 0.1,
+        lower: MIN_VOLUME,
+        upper: MAX_VOLUME,
+        step_increment: VOLUME_STEP_INCREMENT,
+        page_increment: VOLUME_PAGE_INCREMENT,
       }),
       draw_value: true,
       hexpand: true,
-      width_request: 220,
+      width_request: VOLUME_SCALE_WIDTH,
       valign: Gtk.Align.CENTER,
     });
 
@@ -225,98 +298,24 @@ export default class GenerativeNoisePreferences extends ExtensionPreferences {
     });
     page.add(appearanceGroup);
 
-    const iconOptions = [
-      {
-        key: 'medium-sharp',
-        label: _('Equalizer Towers - Medium LED & Sharp Wave (Default)'),
-        filename: 'generative-noise-medium-sharp-symbolic.svg',
-      },
-      {
-        key: 'medium-wave',
-        label: _('Equalizer Towers - Medium LED & Smooth Wave'),
-        filename: 'generative-noise-medium-wave-symbolic.svg',
-      },
-      {
-        key: 'compact-sharp',
-        label: _('Equalizer Towers - Compact Micro & Sharp Wave'),
-        filename: 'generative-noise-compact-sharp-symbolic.svg',
-      },
-      {
-        key: 'compact-wave',
-        label: _('Equalizer Towers - Compact Micro & Smooth Wave'),
-        filename: 'generative-noise-compact-wave-symbolic.svg',
-      },
-      {
-        key: 'solid-sharp',
-        label: _('Solid Towers - Sharp Wave'),
-        filename: 'generative-noise-solid-sharp-symbolic.svg',
-      },
-      {
-        key: 'solid-centered',
-        label: _('Solid Towers - Centered (No Baseline)'),
-        filename: 'generative-noise-solid-centered-symbolic.svg',
-      },
-      {
-        key: 'default',
-        label: _('Minimal - Standard Symbolic (No Segments)'),
-        filename: 'generative-noise-symbolic.svg',
-      },
-    ];
+    const iconOptions = ICON_OPTIONS.map((opt) => ({
+      key: opt.key,
+      label: _(opt.label),
+      gicon: resolveIconGIcon(this.dir, opt.key),
+    }));
 
-    const iconStore = new Gio.ListStore({ item_type: IconOptionItem.$gtype });
+    const iconStore = new Gio.ListStore({ item_type: ChoiceOptionItem.$gtype });
     iconOptions.forEach((opt) => {
-      const iconFile = this.dir.resolve_relative_path(
-        `icons/scalable/status/${opt.filename}`
-      );
-      const gicon = iconFile
-        ? new Gio.FileIcon({ file: iconFile })
-        : Gio.icon_new_for_string('audio-volume-high-symbolic');
-
       iconStore.append(
-        new IconOptionItem({
+        new ChoiceOptionItem({
           key: opt.key,
           label: opt.label,
-          gicon: gicon,
+          gicon: opt.gicon,
         })
       );
     });
 
-    const iconFactory = new Gtk.SignalListItemFactory();
-    iconFactory.connect('setup', (_, listItem) => {
-      const box = new Gtk.Box({
-        orientation: Gtk.Orientation.HORIZONTAL,
-        spacing: 12,
-        margin_start: 12,
-        margin_end: 12,
-        margin_top: 8,
-        margin_bottom: 8,
-      });
-      const image = new Gtk.Image({
-        pixel_size: 16,
-        valign: Gtk.Align.CENTER,
-      });
-      const label = new Gtk.Label({
-        xalign: 0.0,
-        valign: Gtk.Align.CENTER,
-        hexpand: true,
-      });
-      box.append(image);
-      box.append(label);
-      listItem.set_child(box);
-    });
-
-    iconFactory.connect('bind', (_, listItem) => {
-      const box = listItem.get_child();
-      const image = box.get_first_child();
-      const label = image ? image.get_next_sibling() : null;
-      const item = listItem.get_item();
-
-      if (image && label && item) {
-        image.set_from_gicon(item.gicon);
-        label.set_text(item.label);
-      }
-    });
-
+    const iconFactory = createChoiceListFactory(true);
     const iconRow = new Adw.ComboRow({
       title: _('Icon Style'),
       model: iconStore,
@@ -324,44 +323,17 @@ export default class GenerativeNoisePreferences extends ExtensionPreferences {
       list_factory: iconFactory,
     });
 
-    const currentIconStyle = settings.get_string('icon-style');
-    const currentIconIndex = iconOptions.findIndex(
-      (o) => o.key === currentIconStyle
+    settingsSignalIds.push(
+      bindStringComboRow(iconRow, settings, 'icon-style', iconOptions)
     );
-    if (currentIconIndex !== -1) {
-      iconRow.set_selected(currentIconIndex);
-    } else {
-      settings.reset('icon-style');
-      iconRow.set_selected(0);
-    }
-
-    iconRow.connect('notify::selected', (row) => {
-      const selectedItem = row.get_selected_item();
-      if (
-        selectedItem &&
-        settings.get_string('icon-style') !== selectedItem.key
-      ) {
-        settings.set_string('icon-style', selectedItem.key);
-      }
-    });
-
-    let iconChangedId = settings.connect('changed::icon-style', () => {
-      const updatedStyle = settings.get_string('icon-style');
-      const updatedIndex = iconOptions.findIndex((o) => o.key === updatedStyle);
-      if (updatedIndex !== -1 && iconRow.get_selected() !== updatedIndex) {
-        iconRow.set_selected(updatedIndex);
-      }
-    });
     appearanceGroup.add(iconRow);
 
     const disconnectSettingsSignals = () => {
-      if (noiseChangedId !== null) {
-        settings.disconnect(noiseChangedId);
-        noiseChangedId = null;
-      }
-      if (iconChangedId !== null) {
-        settings.disconnect(iconChangedId);
-        iconChangedId = null;
+      while (settingsSignalIds.length > 0) {
+        const signalId = settingsSignalIds.pop();
+        if (signalId !== null && signalId !== undefined) {
+          settings.disconnect(signalId);
+        }
       }
     };
 
