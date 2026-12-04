@@ -13,10 +13,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '20'
           cache: 'npm'
@@ -27,10 +27,10 @@ jobs:
           sudo apt-get install -y jq glib2.0-dev zip gnome-shell
 
       - name: Install NPM Dependencies
-        run: npm install
+        run: npm ci
 
-      - name: Check Code Formatting (Lint)
-        run: npx prettier --check '**/*.{js,ts,xml,html,json,css,scss,yaml,yml,md}'
+      - name: Check Code Formatting
+        run: npm run format:check
 
       - name: Build Extension
         run: make -f tools/Makefile
@@ -40,12 +40,16 @@ jobs:
         run: |
           UUID=$(jq -r .uuid metadata.json)
           VERSION=$(jq -r '."version-name"' metadata.json)
-          echo "uuid=$UUID" >> $GITHUB_OUTPUT
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          if [[ ! "$UUID" =~ ^[a-zA-Z0-9._@-]+$ ]] || [[ ! "$VERSION" =~ ^[a-zA-Z0-9._+-]+$ ]]; then
+            echo "Invalid metadata uuid or version-name" >&2
+            exit 1
+          fi
+          printf 'uuid=%s\n' "$UUID" >> "$GITHUB_OUTPUT"
+          printf 'version=%s\n' "$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Create GitHub Release
         id: create_release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
           files: dist/${{ steps.meta.outputs.uuid }}.shell-extension.zip
           name: Release ${{ github.ref_name }} (v${{ steps.meta.outputs.version }})
