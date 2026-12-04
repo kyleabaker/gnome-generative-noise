@@ -357,11 +357,13 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
     // Initialize state flags and identifiers
     this._isPlaying = false;
     this._subprocess = null;
+    this._waitCancellable = null;
     this._wasPlayingBeforeSleep = false;
     this._loginProxy = null;
     this._prepareForSleepId = null;
     this._settingsChangedId = null;
     this._proxyCreationCancellable = null;
+    this._volumeRestartTimeoutId = null;
 
     // Validate and load noise profile type against the canonical whitelist
     const rawNoiseType = this._settings.get_string('noise-type');
@@ -410,10 +412,23 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
           }
         } else if (key === 'volume') {
           const newVol = settings.get_double('volume');
-          if (typeof newVol === 'number' && !Number.isNaN(newVol)) {
+          if (typeof newVol === 'number' && Number.isFinite(newVol)) {
             this._currentVolume = Math.max(0.0, Math.min(1.0, newVol));
             if (this._isPlaying) {
-              this._startAudioStream();
+              if (this._volumeRestartTimeoutId) {
+                GLib.Source.remove(this._volumeRestartTimeoutId);
+              }
+              this._volumeRestartTimeoutId = GLib.timeout_add(
+                GLib.PRIORITY_DEFAULT,
+                120,
+                () => {
+                  this._volumeRestartTimeoutId = null;
+                  if (this._isPlaying) {
+                    this._startAudioStream();
+                  }
+                  return GLib.SOURCE_REMOVE;
+                }
+              );
             }
           }
         } else if (key === 'icon-style') {
@@ -487,10 +502,13 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
    * Spawns a GStreamer subprocess via Gio.Subprocess to generate procedural audio.
    * Uses Gio.Subprocess for automatic child reaping, direct signal delivery,
    * and elimination of zombie process leaks.
+   * @returns {void}
    * @private
    */
   _startAudioStream() {
     this._stopAudioStream();
+
+    if (!this._indicator) return;
 
     try {
       // Defense-in-depth: re-validate noise type against the canonical whitelist
@@ -517,7 +535,10 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
         'autoaudiosink',
       ];
 
-      this._subprocess = Gio.Subprocess.new(argv, Gio.SubprocessFlags.NONE);
+      this._subprocess = Gio.Subprocess.new(
+        argv,
+        Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE
+      );
 
       this._isPlaying = true;
       this._indicator.updateIndicatorState(
@@ -530,18 +551,29 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
       // child reaping automatically, preventing the zombie process leaks
       // inherent to the GLib.spawn_async + DO_NOT_REAP_CHILD pattern.
       const activeSubprocess = this._subprocess;
-      activeSubprocess.wait_async(null, (proc, result) => {
+      const waitCancellable = new Gio.Cancellable();
+      this._waitCancellable = waitCancellable;
+      activeSubprocess.wait_async(waitCancellable, (proc, result) => {
         try {
           proc.wait_finish(result);
-        } catch {
-          // Subprocess was already reaped or the wait was cancelled
+        } catch (e) {
+          if (e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED)) {
+            return;
+          }
+          // Subprocess was already reaped or wait failed
         }
 
         // Only update UI state if this subprocess is still the active one;
         // a newer stream may have already replaced it during profile switching
         if (this._subprocess === activeSubprocess) {
           this._subprocess = null;
-          this._onProcessExited(proc.get_exit_status());
+          if (this._waitCancellable === waitCancellable) {
+            this._waitCancellable = null;
+          }
+          const exitDesc = proc.get_if_exited()
+            ? `code ${proc.get_exit_status()}`
+            : `signal ${proc.get_if_signaled() ? proc.get_term_sig() : 'unknown'}`;
+          this._onProcessExited(exitDesc);
         }
       });
     } catch (e) {
@@ -550,20 +582,20 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
         'GNOME Generative Noise',
         'Could not initialize procedural audio stream.'
       );
-      this._isPlaying = false;
-      this._subprocess = null;
+      this._stopAudioStream(true);
     }
   }
 
   /**
    * Handles asynchronous exit events from the GStreamer subprocess.
    * Resets playback state and synchronizes the panel indicator.
-   * @param {number} status - Raw waitpid exit status code.
+   * @param {string} exitDescription - Human-readable exit code or termination signal summary.
+   * @returns {void}
    * @private
    */
-  _onProcessExited(status) {
+  _onProcessExited(exitDescription) {
     if (!this._indicator) return;
-    console.debug(`[GenerativeNoise] Process exited with status: ${status}`);
+    console.debug(`[GenerativeNoise] Process exited (${exitDescription})`);
     this._isPlaying = false;
     this._indicator.updateIndicatorState(
       false,
@@ -573,20 +605,38 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
   }
 
   /**
-   * Terminates the active GStreamer subprocess safely via direct SIGTERM delivery.
-   * Uses Gio.Subprocess.send_signal() instead of spawning a separate `kill` process,
+   * Terminates the active GStreamer subprocess safely via direct SIGTERM delivery
+   * (or immediate SIGKILL via force_exit when forceImmediate is true).
+   * Uses Gio.Subprocess signaling instead of spawning a separate `kill` process,
    * providing reliable signal delivery without transient process overhead.
+   * @param {boolean} [forceImmediate=false] - Whether to force-kill via SIGKILL immediately.
+   * @returns {void}
    * @private
    */
-  _stopAudioStream() {
+  _stopAudioStream(forceImmediate = false) {
+    if (this._volumeRestartTimeoutId) {
+      GLib.Source.remove(this._volumeRestartTimeoutId);
+      this._volumeRestartTimeoutId = null;
+    }
+
+    if (this._waitCancellable) {
+      this._waitCancellable.cancel();
+      this._waitCancellable = null;
+    }
+
     if (this._subprocess) {
+      const procToStop = this._subprocess;
+      this._subprocess = null;
       try {
-        this._subprocess.send_signal(15); // SIGTERM
+        if (forceImmediate) {
+          procToStop.force_exit();
+        } else {
+          procToStop.send_signal(15); // SIGTERM
+        }
       } catch (e) {
         // Process may have already exited naturally before signal delivery
         console.debug(`[GenerativeNoise] Signal delivery note: ${e.message}`);
       }
-      this._subprocess = null;
     }
     this._isPlaying = false;
   }
@@ -596,25 +646,47 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
    * pause and resume audio playback across sleep/wake cycles.
    * Uses asynchronous D-Bus proxy construction to avoid blocking the
    * GNOME Shell compositor main thread.
+   * @returns {void}
    * @private
    */
   _setupPowerManagerListener() {
     try {
-      this._proxyCreationCancellable = new Gio.Cancellable();
+      if (this._proxyCreationCancellable) {
+        this._proxyCreationCancellable.cancel();
+      }
+      const cancellable = new Gio.Cancellable();
+      this._proxyCreationCancellable = cancellable;
       Gio.DBusProxy.new_for_bus(
         Gio.BusType.SYSTEM,
-        Gio.DBusProxyFlags.NONE,
+        Gio.DBusProxyFlags.DO_NOT_LOAD_PROPERTIES |
+          Gio.DBusProxyFlags.DO_NOT_AUTO_START,
         null,
         'org.freedesktop.login1',
         '/org/freedesktop/login1',
         'org.freedesktop.login1.Manager',
-        this._proxyCreationCancellable,
+        cancellable,
         (_source, result) => {
           try {
             const proxy = Gio.DBusProxy.new_for_bus_finish(result);
 
-            // Guard: extension may have been disabled during async proxy construction
-            if (!this._settings) return;
+            // Guard: extension may have been disabled or re-enabled during async proxy construction
+            if (
+              cancellable.is_cancelled() ||
+              this._proxyCreationCancellable !== cancellable ||
+              !this._settings
+            ) {
+              return;
+            }
+
+            if (this._prepareForSleepId && this._loginProxy) {
+              try {
+                this._loginProxy.disconnect(this._prepareForSleepId);
+              } catch {
+                // Suppress errors if prior proxy was already invalidated
+              }
+              this._prepareForSleepId = null;
+              this._loginProxy = null;
+            }
 
             this._loginProxy = proxy;
             this._prepareForSleepId = this._loginProxy.connect(
@@ -635,6 +707,9 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
               }
             );
           } catch (e) {
+            if (e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED)) {
+              return;
+            }
             console.warn(
               `[GenerativeNoise] Could not bind to login1 power manager: ${e.message}`
             );
@@ -651,9 +726,15 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
   /**
    * Extension deactivation routine. Cleans up audio streams, disconnects settings
    * listeners, unbinds D-Bus proxies, and destroys UI elements.
+   * @returns {void}
    */
   disable() {
-    this._stopAudioStream();
+    if (this._volumeRestartTimeoutId) {
+      GLib.Source.remove(this._volumeRestartTimeoutId);
+      this._volumeRestartTimeoutId = null;
+    }
+
+    this._stopAudioStream(true);
 
     if (this._indicator) {
       this._indicator.destroy();

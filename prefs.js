@@ -186,6 +186,7 @@ export default class GenerativeNoisePreferences extends ExtensionPreferences {
       }),
       draw_value: true,
       hexpand: true,
+      width_request: 220,
       valign: Gtk.Align.CENTER,
     });
 
@@ -195,7 +196,8 @@ export default class GenerativeNoisePreferences extends ExtensionPreferences {
       'value',
       Gio.SettingsBindFlags.DEFAULT
     );
-    volumeRow.set_child(volumeScale);
+    volumeRow.add_suffix(volumeScale);
+    volumeRow.set_activatable_widget(volumeScale);
     audioGroup.add(volumeRow);
 
     // Group 2: Appearance & Icon Styling
