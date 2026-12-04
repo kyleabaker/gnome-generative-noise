@@ -20,14 +20,13 @@ MAKEFLAGS += --no-builtin-rules
 NPM := npm
 JQ := jq
 GLIB_COMPILE_SCHEMAS := glib-compile-schemas
-ZIP := zip
 GNOME_EXTENSIONS := gnome-extensions
 
 # Files and Directories
 METADATA := metadata.json
 DIST_DIR := ./dist
 SCHEMAS_DIR := schemas
-DIST_FILES := assets icons schemas src extension.js LICENSE metadata.json prefs.js README.md
+SCHEMA_XML := $(SCHEMAS_DIR)/org.gnome.shell.extensions.com.github.kyleabaker.gnome-generative-noise.gschema.xml
 
 # Colors for logging
 BLUE := \033[1;34m
@@ -50,7 +49,7 @@ endef
 
 # Read UUID from metadata.json (evaluated lazily)
 UUID = $(shell $(JQ) -r .uuid $(METADATA))
-ZIPNAME = $(UUID).zip
+ZIPNAME = $(UUID).shell-extension.zip
 ZIP_PATH = $(DIST_DIR)/$(ZIPNAME)
 
 # ---------------------------
@@ -63,7 +62,7 @@ all: zip
 
 # Check required commands
 check:
-	@for cmd in $(NPM) $(JQ) $(GLIB_COMPILE_SCHEMAS) $(ZIP) $(GNOME_EXTENSIONS); do \
+	@for cmd in $(NPM) $(JQ) $(GLIB_COMPILE_SCHEMAS) $(GNOME_EXTENSIONS); do \
 		command -v $$cmd >/dev/null 2>&1 || { $(call log_error, "$$cmd is required but not installed."); exit 1; }; \
 	done
 
@@ -89,24 +88,20 @@ clean:
 	@$(call log_info, "Clearing dist folder...")
 	rm -rf "$(DIST_DIR)"
 
-# Prepare dist folder
-build: lint schemas clean
-	@$(call log_info, Preparing dist folder...)
+# Create zip package via gnome-extensions pack
+zip: lint schemas clean
+	@$(call log_info, "Creating extension bundle via gnome-extensions pack...")
 	mkdir -p "$(DIST_DIR)"
-	@for path in $(DIST_FILES); do \
-		if [ -e "$$path" ]; then \
-			cp -r "$$path" "$(DIST_DIR)/$$path"; \
-			$(call log_info, Copied $$path to $(DIST_DIR)/$$path); \
-		else \
-			$(call log_warn, $$path does not exist, skipping.); \
-		fi \
-	done
-
-# Create zip package
-zip: build
-	@$(call log_info, "Creating zip package...")
-	(cd "$(DIST_DIR)" && $(ZIP) -r "$(ZIPNAME)" . >/dev/null)
+	$(GNOME_EXTENSIONS) pack . \
+		--force \
+		--extra-source=icons \
+		--extra-source=LICENSE \
+		--schema="$(SCHEMA_XML)" \
+		--out-dir="$(DIST_DIR)"
 	@$(call log_info, "Packaged as: $(ZIP_PATH)")
+
+# Backwards-compatible alias for packaging
+build: zip
 
 # Install and enable extension
 install: zip

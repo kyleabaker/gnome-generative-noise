@@ -39,7 +39,7 @@ jobs:
         id: meta
         run: |
           UUID=$(jq -r .uuid metadata.json)
-          VERSION=$(jq -r .version metadata.json)
+          VERSION=$(jq -r '."version-name"' metadata.json)
           echo "uuid=$UUID" >> $GITHUB_OUTPUT
           echo "version=$VERSION" >> $GITHUB_OUTPUT
 
@@ -47,12 +47,12 @@ jobs:
         id: create_release
         uses: softprops/action-gh-release@v3
         with:
-          files: dist/${{ steps.meta.outputs.uuid }}.zip
+          files: dist/${{ steps.meta.outputs.uuid }}.shell-extension.zip
           name: Release ${{ github.ref_name }} (v${{ steps.meta.outputs.version }})
           body: |
             Automated build for version ${{ steps.meta.outputs.version }}.
 
             Install via:
-            `gnome-extensions install ${{ steps.meta.outputs.uuid }}.zip`
+            `gnome-extensions install ${{ steps.meta.outputs.uuid }}.shell-extension.zip`
           draft: false
           prerelease: false
