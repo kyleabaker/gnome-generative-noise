@@ -1,11 +1,12 @@
 {
-  "name": "GNOME Generative Noise",
+  "name": "gnome-generative-noise",
   "version": "1.0.0",
-  "description": "GNOME Generative Noise for white noise.",
+  "private": true,
+  "description": "Procedural ambient noise generator extension for GNOME Shell using GStreamer math synthesis.",
   "main": "extension.js",
   "type": "module",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "gjs -m tests/fuzz-config.js",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write '**/*.{js,ts,xml,html,json,css,scss,yaml,yml,md}'",
@@ -15,8 +16,13 @@
     "type": "git",
     "url": "git+https://github.com/kyleabaker/gnome-generative-noise.git"
   },
-  "keywords": [],
-  "author": "",
+  "keywords": [
+    "gnome-shell",
+    "gnome-extension",
+    "gstreamer",
+    "ambient-noise"
+  ],
+  "author": "Kyle Baker",
   "license": "GPL-3.0-only",
   "bugs": {
     "url": "https://github.com/kyleabaker/gnome-generative-noise/issues"
@@ -28,9 +34,7 @@
     "eslint": "^10.13.0",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-prettier": "^5.5.7",
+    "npm-check-updates": "^23.1.1",
     "prettier": "^3.9.10"
-  },
-  "dependencies": {
-    "npm-check-updates": "^23.1.1"
   }
 }

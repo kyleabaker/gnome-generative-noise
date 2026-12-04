@@ -26,7 +26,7 @@ schemas/gschemas.compiled
 *.swp
 *.swo
 *.tmp
-core
+core.[0-9]*
 
 # === VS Code / JetBrains IDEs ===
 .vscode/
