@@ -27,225 +27,468 @@ import {
   buildGstArgv,
   parsePrepareForSleepVariant,
 } from '../core/config.js';
+import {
+  DEFAULT_SETTINGS,
+  ENABLE_LOGGING_KEY,
+  ICON_STYLE_OPTIONS,
+  NOISE_TYPE_OPTIONS,
+  SETTING_KEYS,
+  SETTING_RANGES,
+  createSettingsData,
+} from '../src/settings/data.js';
+import { logger } from '../src/utils/logger.js';
+
+// Subprocess probe entrypoint used below to verify read-only GJS console output
+if (GLib.getenv('GNOME_GENERATIVE_NOISE_LOGGER_PROBE') === '1') {
+  logger.log(false, 'SUPPRESSED_LOG');
+  logger.debug(false, 'SUPPRESSED_DEBUG');
+  logger.info(false, 'SUPPRESSED_INFO');
+  logger.warn(false, 'SUPPRESSED_WARN');
+  logger.error(false, 'SUPPRESSED_ERROR', new Error('SUPPRESSED_EXC'));
+
+  logger.log(true, 'ctl\r\n\x00\x1b[31m\x7f\u009bend');
+  logger.debug(true, 'probe-debug');
+  logger.info(true, 'x'.repeat(500));
+  logger.warn(true, 'probe-warn');
+  logger.error(true, 'failure\nmsg', new Error('inner\r\nerr'));
+  logger.error(true, 'plain error', null);
+} else {
+  runAllTests();
+}
 
 /**
- * Asserts that a test invariant holds, throwing an Error on failure.
- * @param {boolean} condition - Expression expected to evaluate truthy.
- * @param {string} message - Diagnostic message emitted when the invariant fails.
+ * Executes all property, boundary, settings-data, and logger invariants.
  * @returns {void}
  */
-function assert(condition, message) {
-  if (!condition) {
-    throw new Error(`[ASSERTION FAILED] ${message}`);
+function runAllTests() {
+  /**
+   * Asserts that a test invariant holds, throwing an Error on failure.
+   * @param {boolean} condition - Expression expected to evaluate truthy.
+   * @param {string} message - Diagnostic message emitted when the invariant fails.
+   * @returns {void}
+   */
+  function assert(condition, message) {
+    if (!condition) {
+      throw new Error(`[ASSERTION FAILED] ${message}`);
+    }
   }
-}
 
-// 0. Canonical table consistency invariants
-assert(
-  NOISE_PROFILES.length === VALID_NOISE_TYPES.size &&
-    NOISE_PROFILES.length === NOISE_SHORT_NAMES.size,
-  'NOISE_PROFILES, VALID_NOISE_TYPES, and NOISE_SHORT_NAMES must stay in sync'
-);
-assert(
-  ICON_OPTIONS.length === VALID_ICON_STYLES.size &&
-    ICON_OPTIONS.length === ICON_MAP.size,
-  'ICON_OPTIONS, VALID_ICON_STYLES, and ICON_MAP must stay in sync'
-);
-assert(
-  VALID_NOISE_TYPES.has(DEFAULT_NOISE_TYPE),
-  'DEFAULT_NOISE_TYPE must exist in VALID_NOISE_TYPES'
-);
-assert(
-  VALID_ICON_STYLES.has(DEFAULT_ICON_STYLE),
-  'DEFAULT_ICON_STYLE must exist in VALID_ICON_STYLES'
-);
-
-// 1. Adversarial & boundary string corpus (non-weaponized QA vectors)
-const STRING_CORPUS = [
-  '',
-  ' ',
-  '\0',
-  'white-noise\0extra',
-  '__proto__',
-  'constructor',
-  'toString',
-  'valueOf',
-  'hasOwnProperty',
-  '../metadata.json',
-  '../../etc/hostname',
-  '/abs/path.svg',
-  'WHITE-NOISE',
-  'wave=sine',
-  '!',
-  'a'.repeat(65536),
-  '🔊\u202Ertl-override',
-  null,
-  undefined,
-  12345,
-  {},
-];
-
-for (const candidate of STRING_CORPUS) {
-  const safeNoise = sanitizeNoiseType(candidate);
+  // 0. Canonical table consistency invariants
   assert(
-    VALID_NOISE_TYPES.has(safeNoise) && safeNoise === DEFAULT_NOISE_TYPE,
-    `sanitizeNoiseType leaked invalid value: ${String(safeNoise)}`
-  );
-
-  const safeStyle = sanitizeIconStyle(candidate);
-  assert(
-    VALID_ICON_STYLES.has(safeStyle) && safeStyle === DEFAULT_ICON_STYLE,
-    `sanitizeIconStyle leaked invalid value: ${String(safeStyle)}`
-  );
-
-  const iconFilename = resolveIconFilename(candidate);
-  assert(
-    typeof iconFilename === 'string' &&
-      iconFilename.endsWith('-symbolic.svg') &&
-      !iconFilename.includes('/') &&
-      !iconFilename.includes('..'),
-    `resolveIconFilename returned unsafe filename: ${String(iconFilename)}`
-  );
-
-  const argv = buildGstArgv('/usr/bin/gst-launch-1.0', candidate, 0.5);
-  assert(
-    argv[2] === `wave=${DEFAULT_NOISE_TYPE}`,
-    `buildGstArgv failed to sanitize noiseType: ${argv[2]}`
-  );
-}
-
-// Verify every valid noise type and icon style round-trips cleanly
-for (const profile of NOISE_PROFILES) {
-  assert(
-    sanitizeNoiseType(profile.type) === profile.type,
-    `Valid noise type failed round-trip: ${profile.type}`
-  );
-}
-
-for (const option of ICON_OPTIONS) {
-  assert(
-    sanitizeIconStyle(option.key) === option.key,
-    `Valid icon style failed round-trip: ${option.key}`
+    NOISE_PROFILES.length === VALID_NOISE_TYPES.size &&
+      NOISE_PROFILES.length === NOISE_SHORT_NAMES.size,
+    'NOISE_PROFILES, VALID_NOISE_TYPES, and NOISE_SHORT_NAMES must stay in sync'
   );
   assert(
-    resolveIconFilename(option.key) === option.filename,
-    `Icon filename mismatch for ${option.key}`
+    ICON_OPTIONS.length === VALID_ICON_STYLES.size &&
+      ICON_OPTIONS.length === ICON_MAP.size,
+    'ICON_OPTIONS, VALID_ICON_STYLES, and ICON_MAP must stay in sync'
   );
-}
-
-// 2. IEEE-754 floating-point boundary & PRNG property corpus for volume + argv
-const FLOAT_CORPUS = [
-  0.0,
-  -0.0,
-  1.0,
-  0.7,
-  -0.00001,
-  1.00001,
-  Number.MIN_VALUE,
-  Number.MAX_VALUE,
-  Number.EPSILON,
-  Number.NaN,
-  Number.POSITIVE_INFINITY,
-  Number.NEGATIVE_INFINITY,
-  -1e308,
-  1e308,
-  0.30000000000000004,
-  null,
-  undefined,
-  '0.5',
-  {},
-];
-
-// Deterministic PRNG fuzz loop (1,000 iterations)
-let seed = 0x5f3759df;
-for (let i = 0; i < 1000; i++) {
-  seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-  FLOAT_CORPUS.push((seed / 0xffffffff) * 4.0 - 2.0);
-}
-
-assert(
-  Object.is(sanitizeVolume(-0.0), 0),
-  'sanitizeVolume(-0.0) must normalize negative zero to +0'
-);
-assert(
-  sanitizeVolume(Number.POSITIVE_INFINITY) === DEFAULT_VOLUME,
-  'sanitizeVolume(+Infinity) must fall back to DEFAULT_VOLUME'
-);
-assert(
-  sanitizeVolume(Number.NEGATIVE_INFINITY) === DEFAULT_VOLUME,
-  'sanitizeVolume(-Infinity) must fall back to DEFAULT_VOLUME'
-);
-assert(
-  sanitizeVolume(Number.NaN) === DEFAULT_VOLUME,
-  'sanitizeVolume(NaN) must fall back to DEFAULT_VOLUME'
-);
-
-for (const rawVol of FLOAT_CORPUS) {
-  const vol = sanitizeVolume(rawVol);
   assert(
-    typeof vol === 'number' && Number.isFinite(vol) && vol >= 0.0 && vol <= 1.0,
-    `sanitizeVolume failed bounds invariant for ${String(rawVol)} -> ${String(vol)}`
+    VALID_NOISE_TYPES.has(DEFAULT_NOISE_TYPE),
+    'DEFAULT_NOISE_TYPE must exist in VALID_NOISE_TYPES'
   );
-
-  const argv = buildGstArgv('/usr/bin/gst-launch-1.0', 'pink-noise', vol);
-  assert(Array.isArray(argv) && argv.length === 8, 'Unexpected argv length');
-  assert(argv[0] === '/usr/bin/gst-launch-1.0', 'Binary path must be pinned');
-  assert(/^wave=[a-z-]+$/.test(argv[2]), `Unsafe wave arg: ${argv[2]}`);
   assert(
-    /^volume=(0\.\d{4}|1\.0000)$/.test(argv[5]),
-    `Unsafe volume arg: ${argv[5]}`
+    VALID_ICON_STYLES.has(DEFAULT_ICON_STYLE),
+    'DEFAULT_ICON_STYLE must exist in VALID_ICON_STYLES'
   );
-}
 
-// Verify buildGstArgv rejects invalid binary paths
-for (const badPath of ['', null, undefined, 42, {}]) {
-  let threw = false;
-  try {
-    buildGstArgv(badPath, 'white-noise', 0.5);
-  } catch (e) {
-    threw = e instanceof TypeError;
+  // 1. Adversarial & boundary string corpus (non-weaponized QA vectors)
+  const STRING_CORPUS = [
+    '',
+    ' ',
+    '\0',
+    'white-noise\0extra',
+    '__proto__',
+    'constructor',
+    'toString',
+    'valueOf',
+    'hasOwnProperty',
+    '../metadata.json',
+    '../../etc/hostname',
+    '/abs/path.svg',
+    'WHITE-NOISE',
+    'wave=sine',
+    '!',
+    'a'.repeat(65536),
+    '🔊\u202Ertl-override',
+    null,
+    undefined,
+    12345,
+    {},
+  ];
+
+  for (const candidate of STRING_CORPUS) {
+    const safeNoise = sanitizeNoiseType(candidate);
+    assert(
+      VALID_NOISE_TYPES.has(safeNoise) && safeNoise === DEFAULT_NOISE_TYPE,
+      `sanitizeNoiseType leaked invalid value: ${String(safeNoise)}`
+    );
+
+    const safeStyle = sanitizeIconStyle(candidate);
+    assert(
+      VALID_ICON_STYLES.has(safeStyle) && safeStyle === DEFAULT_ICON_STYLE,
+      `sanitizeIconStyle leaked invalid value: ${String(safeStyle)}`
+    );
+
+    const iconFilename = resolveIconFilename(candidate);
+    assert(
+      typeof iconFilename === 'string' &&
+        iconFilename.endsWith('-symbolic.svg') &&
+        !iconFilename.includes('/') &&
+        !iconFilename.includes('..'),
+      `resolveIconFilename returned unsafe filename: ${String(iconFilename)}`
+    );
+
+    const argv = buildGstArgv('/usr/bin/gst-launch-1.0', candidate, 0.5);
+    assert(
+      argv[2] === `wave=${DEFAULT_NOISE_TYPE}`,
+      `buildGstArgv failed to sanitize noiseType: ${argv[2]}`
+    );
   }
+
+  // Verify every valid noise type and icon style round-trips cleanly
+  for (const profile of NOISE_PROFILES) {
+    assert(
+      sanitizeNoiseType(profile.type) === profile.type,
+      `Valid noise type failed round-trip: ${profile.type}`
+    );
+  }
+
+  for (const option of ICON_OPTIONS) {
+    assert(
+      sanitizeIconStyle(option.key) === option.key,
+      `Valid icon style failed round-trip: ${option.key}`
+    );
+    assert(
+      resolveIconFilename(option.key) === option.filename,
+      `Icon filename mismatch for ${option.key}`
+    );
+  }
+
+  // 2. IEEE-754 floating-point boundary & PRNG property corpus for volume + argv
+  const FLOAT_CORPUS = [
+    0.0,
+    -0.0,
+    1.0,
+    0.7,
+    -0.00001,
+    1.00001,
+    Number.MIN_VALUE,
+    Number.MAX_VALUE,
+    Number.EPSILON,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    -1e308,
+    1e308,
+    0.30000000000000004,
+    null,
+    undefined,
+    '0.5',
+    {},
+  ];
+
+  // Deterministic PRNG fuzz loop (1,000 iterations)
+  let seed = 0x5f3759df;
+  for (let i = 0; i < 1000; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    FLOAT_CORPUS.push((seed / 0xffffffff) * 4.0 - 2.0);
+  }
+
   assert(
-    threw,
-    `buildGstArgv must throw TypeError for invalid path: ${String(badPath)}`
+    Object.is(sanitizeVolume(-0.0), 0),
+    'sanitizeVolume(-0.0) must normalize negative zero to +0'
   );
-}
-
-// 3. Icon GIcon resolution invariants (no synchronous I/O)
-const fallbackIcon = resolveIconGIcon(null, 'medium-sharp');
-assert(
-  fallbackIcon instanceof Gio.ThemedIcon &&
-    fallbackIcon.get_names().includes(FALLBACK_ICON_NAME),
-  'resolveIconGIcon(null, ...) must return themed fallback icon'
-);
-
-const rootDir = Gio.File.new_for_path(GLib.get_current_dir());
-const resolvedFileIcon = resolveIconGIcon(rootDir, '__proto__');
-assert(
-  resolvedFileIcon instanceof Gio.FileIcon &&
-    resolvedFileIcon.get_file().get_basename().endsWith('-symbolic.svg'),
-  'resolveIconGIcon with prototype key must resolve to safe default SVG FileIcon'
-);
-
-// 4. Malformed D-Bus GVariant corpus for PrepareForSleep
-const VARIANT_CORPUS = [
-  { variant: null, expected: null },
-  { variant: undefined, expected: null },
-  { variant: {}, expected: null },
-  { variant: new GLib.Variant('()', []), expected: null },
-  { variant: new GLib.Variant('(s)', ['true']), expected: null },
-  { variant: new GLib.Variant('(u)', [1]), expected: null },
-  { variant: new GLib.Variant('(bb)', [true, false]), expected: null },
-  { variant: new GLib.Variant('(b)', [true]), expected: true },
-  { variant: new GLib.Variant('(b)', [false]), expected: false },
-];
-
-for (const { variant, expected } of VARIANT_CORPUS) {
-  const parsed = parsePrepareForSleepVariant(variant);
   assert(
-    parsed === expected,
-    `Variant mismatch for ${variant?.get_type_string?.() ?? String(variant)}: got ${String(parsed)}`
+    sanitizeVolume(Number.POSITIVE_INFINITY) === DEFAULT_VOLUME,
+    'sanitizeVolume(+Infinity) must fall back to DEFAULT_VOLUME'
   );
-}
+  assert(
+    sanitizeVolume(Number.NEGATIVE_INFINITY) === DEFAULT_VOLUME,
+    'sanitizeVolume(-Infinity) must fall back to DEFAULT_VOLUME'
+  );
+  assert(
+    sanitizeVolume(Number.NaN) === DEFAULT_VOLUME,
+    'sanitizeVolume(NaN) must fall back to DEFAULT_VOLUME'
+  );
 
-console.log('[PASS] All defensive property and boundary invariants held.');
+  for (const rawVol of FLOAT_CORPUS) {
+    const vol = sanitizeVolume(rawVol);
+    assert(
+      typeof vol === 'number' &&
+        Number.isFinite(vol) &&
+        vol >= 0.0 &&
+        vol <= 1.0,
+      `sanitizeVolume failed bounds invariant for ${String(rawVol)} -> ${String(vol)}`
+    );
+
+    const argv = buildGstArgv('/usr/bin/gst-launch-1.0', 'pink-noise', vol);
+    assert(Array.isArray(argv) && argv.length === 8, 'Unexpected argv length');
+    assert(argv[0] === '/usr/bin/gst-launch-1.0', 'Binary path must be pinned');
+    assert(/^wave=[a-z-]+$/.test(argv[2]), `Unsafe wave arg: ${argv[2]}`);
+    assert(
+      /^volume=(0\.\d{4}|1\.0000)$/.test(argv[5]),
+      `Unsafe volume arg: ${argv[5]}`
+    );
+  }
+
+  // Verify buildGstArgv rejects invalid binary paths
+  for (const badPath of ['', null, undefined, 42, {}]) {
+    let threw = false;
+    try {
+      buildGstArgv(badPath, 'white-noise', 0.5);
+    } catch (e) {
+      threw = e instanceof TypeError;
+    }
+    assert(
+      threw,
+      `buildGstArgv must throw TypeError for invalid path: ${String(badPath)}`
+    );
+  }
+
+  // 3. Icon GIcon resolution invariants (no synchronous I/O)
+  const fallbackIcon = resolveIconGIcon(null, 'medium-sharp');
+  assert(
+    fallbackIcon instanceof Gio.ThemedIcon &&
+      fallbackIcon.get_names().includes(FALLBACK_ICON_NAME),
+    'resolveIconGIcon(null, ...) must return themed fallback icon'
+  );
+
+  const rootDir = Gio.File.new_for_path(GLib.get_current_dir());
+  const resolvedFileIcon = resolveIconGIcon(rootDir, '__proto__');
+  assert(
+    resolvedFileIcon instanceof Gio.FileIcon &&
+      resolvedFileIcon.get_file().get_basename().endsWith('-symbolic.svg'),
+    'resolveIconGIcon with prototype key must resolve to safe default SVG FileIcon'
+  );
+
+  // 4. Malformed D-Bus GVariant corpus for PrepareForSleep
+  const VARIANT_CORPUS = [
+    { variant: null, expected: null },
+    { variant: undefined, expected: null },
+    { variant: {}, expected: null },
+    { variant: new GLib.Variant('()', []), expected: null },
+    { variant: new GLib.Variant('(s)', ['true']), expected: null },
+    { variant: new GLib.Variant('(u)', [1]), expected: null },
+    { variant: new GLib.Variant('(bb)', [true, false]), expected: null },
+    { variant: new GLib.Variant('(b)', [true]), expected: true },
+    { variant: new GLib.Variant('(b)', [false]), expected: false },
+  ];
+
+  for (const { variant, expected } of VARIANT_CORPUS) {
+    const parsed = parsePrepareForSleepVariant(variant);
+    assert(
+      parsed === expected,
+      `Variant mismatch for ${variant?.get_type_string?.() ?? String(variant)}: got ${String(parsed)}`
+    );
+  }
+
+  // 5. Settings data accessor invariants (src/settings/data.js)
+  assert(
+    ENABLE_LOGGING_KEY === 'enable-logging' &&
+      SETTING_KEYS.ENABLE_LOGGING === ENABLE_LOGGING_KEY,
+    'ENABLE_LOGGING_KEY must match SETTING_KEYS.ENABLE_LOGGING'
+  );
+  assert(
+    NOISE_TYPE_OPTIONS.length === NOISE_PROFILES.length &&
+      ICON_STYLE_OPTIONS.length === ICON_OPTIONS.length,
+    'Settings option lists must mirror core/config.js catalogs'
+  );
+  assert(
+    DEFAULT_SETTINGS.NOISE_TYPE === DEFAULT_NOISE_TYPE &&
+      DEFAULT_SETTINGS.ICON_STYLE === DEFAULT_ICON_STYLE &&
+      DEFAULT_SETTINGS.VOLUME === DEFAULT_VOLUME &&
+      DEFAULT_SETTINGS.ENABLE_LOGGING === false,
+    'DEFAULT_SETTINGS must match schema defaults'
+  );
+  assert(
+    SETTING_RANGES.VOLUME.min === 0.0 && SETTING_RANGES.VOLUME.max === 1.0,
+    'SETTING_RANGES.VOLUME must match [0.0, 1.0]'
+  );
+
+  for (const missingSettings of [null, undefined, {}]) {
+    const fallbackData = createSettingsData(missingSettings);
+    assert(
+      fallbackData.NOISE_TYPE.get() === DEFAULT_NOISE_TYPE &&
+        fallbackData.ICON_STYLE.get() === DEFAULT_ICON_STYLE &&
+        fallbackData.VOLUME.get() === DEFAULT_VOLUME &&
+        fallbackData.ENABLE_LOGGING.get() === false,
+      'createSettingsData must return defaults when settings backend is missing'
+    );
+    fallbackData.NOISE_TYPE.set('pink-noise');
+    fallbackData.ICON_STYLE.set('default');
+    fallbackData.VOLUME.set(0.5);
+    fallbackData.ENABLE_LOGGING.set(true);
+  }
+
+  const backingStore = new Map([
+    [SETTING_KEYS.NOISE_TYPE, DEFAULT_NOISE_TYPE],
+    [SETTING_KEYS.ICON_STYLE, DEFAULT_ICON_STYLE],
+    [SETTING_KEYS.VOLUME, DEFAULT_VOLUME],
+    [SETTING_KEYS.ENABLE_LOGGING, false],
+  ]);
+  const mockSettings = {
+    get_string: (key) => backingStore.get(key),
+    set_string: (key, val) => backingStore.set(key, val),
+    get_double: (key) => backingStore.get(key),
+    set_double: (key, val) => backingStore.set(key, val),
+    get_boolean: (key) => backingStore.get(key),
+    set_boolean: (key, val) => backingStore.set(key, val),
+  };
+  const settingsData = createSettingsData(mockSettings);
+
+  for (const candidate of STRING_CORPUS) {
+    settingsData.NOISE_TYPE.set(candidate);
+    assert(
+      settingsData.NOISE_TYPE.get() === DEFAULT_NOISE_TYPE,
+      `NOISE_TYPE.set leaked invalid value: ${String(settingsData.NOISE_TYPE.get())}`
+    );
+    settingsData.ICON_STYLE.set(candidate);
+    assert(
+      settingsData.ICON_STYLE.get() === DEFAULT_ICON_STYLE,
+      `ICON_STYLE.set leaked invalid value: ${String(settingsData.ICON_STYLE.get())}`
+    );
+  }
+
+  settingsData.NOISE_TYPE.set('pink-noise');
+  assert(
+    settingsData.NOISE_TYPE.get() === 'pink-noise',
+    'NOISE_TYPE should accept valid profile key'
+  );
+  settingsData.ICON_STYLE.set('compact-wave');
+  assert(
+    settingsData.ICON_STYLE.get() === 'compact-wave',
+    'ICON_STYLE should accept valid icon key'
+  );
+
+  for (const badVol of [
+    null,
+    undefined,
+    '',
+    '   ',
+    true,
+    false,
+    Symbol('vol'),
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    {},
+  ]) {
+    settingsData.VOLUME.set(badVol);
+    assert(
+      settingsData.VOLUME.get() === DEFAULT_VOLUME,
+      `VOLUME.set must fall back to default for ${String(badVol)}`
+    );
+  }
+
+  settingsData.VOLUME.set(-0.0);
+  assert(
+    Object.is(settingsData.VOLUME.get(), 0),
+    'VOLUME.set(-0.0) must normalize negative zero to +0'
+  );
+  settingsData.VOLUME.set(-5);
+  assert(settingsData.VOLUME.get() === 0, 'VOLUME.set must clamp below min');
+  settingsData.VOLUME.set(5);
+  assert(settingsData.VOLUME.get() === 1, 'VOLUME.set must clamp above max');
+  settingsData.VOLUME.set('0.42');
+  assert(
+    settingsData.VOLUME.get() === 0.42,
+    'VOLUME.set should accept finite numeric strings'
+  );
+
+  settingsData.ENABLE_LOGGING.set(1);
+  assert(
+    settingsData.ENABLE_LOGGING.get() === true,
+    'ENABLE_LOGGING.set must coerce truthy values to boolean true'
+  );
+  settingsData.ENABLE_LOGGING.set(0);
+  assert(
+    settingsData.ENABLE_LOGGING.get() === false,
+    'ENABLE_LOGGING.set must coerce falsy values to boolean false'
+  );
+
+  // 6. Conditional journal logger invariants (src/utils/logger.js)
+  const trustedGjsPaths = [
+    '/usr/bin/gjs',
+    '/bin/gjs',
+    '/run/current-system/sw/bin/gjs',
+    '/usr/local/bin/gjs',
+  ];
+  const gjsBinary = trustedGjsPaths.find((candidate) =>
+    GLib.file_test(candidate, GLib.FileTest.IS_EXECUTABLE)
+  );
+  assert(
+    typeof gjsBinary === 'string',
+    'Expected gjs binary in a trusted system path for logger probe'
+  );
+
+  const scriptPath = Gio.File.new_for_uri(import.meta.url).get_path();
+  const launcher = Gio.SubprocessLauncher.new(
+    Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_MERGE
+  );
+  launcher.setenv('GNOME_GENERATIVE_NOISE_LOGGER_PROBE', '1', true);
+  launcher.setenv('G_MESSAGES_DEBUG', 'Gjs-Console', true);
+  launcher.unsetenv('G_DEBUG');
+
+  const probeProc = launcher.spawnv([gjsBinary, '-m', scriptPath]);
+  const [, combinedOutput] = probeProc.communicate_utf8(null, null);
+  assert(
+    probeProc.get_successful(),
+    `Logger probe exited unsuccessfully: ${String(combinedOutput)}`
+  );
+
+  const output = combinedOutput ?? '';
+  for (const token of [
+    'SUPPRESSED_LOG',
+    'SUPPRESSED_DEBUG',
+    'SUPPRESSED_INFO',
+    'SUPPRESSED_WARN',
+    'SUPPRESSED_ERROR',
+    'SUPPRESSED_EXC',
+  ]) {
+    assert(
+      !output.includes(token),
+      `logger emitted output while disabled (${token})`
+    );
+  }
+
+  assert(
+    output.includes('[GnomeGenerativeNoise] ctl    [31m  end'),
+    `logger.log must prefix and replace ASCII/C1 control characters: ${output}`
+  );
+  assert(
+    output.includes('[GnomeGenerativeNoise] probe-debug'),
+    'logger.debug must emit prefixed output when enabled'
+  );
+  assert(
+    output.includes(`[GnomeGenerativeNoise] ${'x'.repeat(256)}`) &&
+      !output.includes('x'.repeat(257)),
+    'logger must cap sanitized message payloads at 256 characters'
+  );
+  assert(
+    output.includes('[GnomeGenerativeNoise] probe-warn'),
+    'logger.warn must emit prefixed output when enabled'
+  );
+  assert(
+    output.includes('[GnomeGenerativeNoise] failure msg:\nError: inner  err'),
+    `logger.error must sanitize both message and exception: ${output}`
+  );
+  assert(
+    output.includes('[GnomeGenerativeNoise] plain error\n') &&
+      !output.includes('[GnomeGenerativeNoise] plain error:'),
+    'logger.error without exception must omit trailing colon/newline'
+  );
+
+  for (const line of output.split('\n')) {
+    if (line.includes('[GnomeGenerativeNoise]')) {
+      assert(
+        // eslint-disable-next-line no-control-regex
+        !/[\u0000-\u001f\u007f-\u009f]/.test(line),
+        `Emitted logger line still contained control characters: ${line}`
+      );
+    }
+  }
+
+  console.log('[PASS] All defensive property and boundary invariants held.');
+}

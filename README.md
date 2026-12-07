@@ -37,8 +37,8 @@ Designed specifically for the modern GNOME desktop, it integrates natively into 
   - **Rhythmic Ticks (Clock/Metronome):** Steady rhythmic pulse.
 - **Quick Settings Integration:** A native `QuickMenuToggle` in the GNOME Quick Settings panel — click the toggle to start or stop playback, open the submenu to select a profile.
 - **Customizable Status Icons:** Choose from multiple icon styles via the preferences window.
-- **Persistent Settings (GSettings):** Remembers your preferred noise profile, volume, and icon style across sessions.
-- **Native Libadwaita Preferences Window:** Clean, HIG-compliant settings panel accessible right from the GNOME Extensions app.
+- **Persistent Settings (GSettings):** Remembers your preferred noise profile, volume, icon style, and logging preference across sessions.
+- **Native Libadwaita Preferences Window:** Clean, HIG-compliant settings panel accessible right from the GNOME Extensions app, including a **Diagnostics** section with optional journal logging and one-click reset to defaults.
 - **Suspend & Sleep Intelligence:** Automatically pauses audio when your system enters sleep/suspend, and safely restores state upon wake.
 - **Process Watchdogs:** Actively monitors background GStreamer processes to prevent zombie pipelines or UI desynchronization.
 
@@ -90,6 +90,8 @@ Before installing the extension, ensure the required GStreamer runtime packages 
    - `prefs.js`
    - `stylesheet.css`
    - `core/config.js`
+   - `src/settings/data.js`
+   - `src/utils/logger.js`
    - `icons/`
    - `schemas/org.gnome.shell.extensions.com.github.kyleabaker.gnome-generative-noise.gschema.xml`
 
@@ -116,6 +118,7 @@ Before installing the extension, ensure the required GStreamer runtime packages 
 - **Toggle Playback:** Click the Generative Noise toggle in the Quick Settings panel to start or stop sound generation. A status indicator icon appears in the top bar during playback.
 - **Select Profile:** Open the toggle's submenu to choose from any of the ten available noise and tone profiles — the active profile is marked with a native checkmark ornament.
 - **Configure Defaults:** Open the **Extensions** app, locate _Generative Noise_, and click the gear/preferences icon to adjust default startup profiles, output volume, and icon style via the Libadwaita settings window.
+- **Diagnostics & Reset:** At the bottom of the preferences window, toggle **Enable Logging** to write sanitized verbose debug logs (`[GnomeGenerativeNoise]`) to the GNOME Shell journal, or click **Reset to Defaults** to restore all audio, appearance, and logging settings.
 
 ---
 
@@ -242,6 +245,16 @@ git push origin main --tags
 4. **Verify:** After about 60 seconds, check your **Releases** tab on GitHub to see the new version and its compiled extension package.
 
 ## Troubleshooting
+
+### Viewing Debug Logs
+
+Enable **Enable Logging** under **Diagnostics** in the extension preferences window, then stream GNOME Shell journal output:
+
+```bash
+journalctl -f -o cat /usr/bin/gnome-shell | grep GnomeGenerativeNoise
+```
+
+### Restarting GNOME Shell
 
 In case of update error please restart GNOME Shell via:
 

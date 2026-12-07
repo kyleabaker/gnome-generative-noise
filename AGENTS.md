@@ -6,7 +6,7 @@ This document defines the coding standards, security requirements, architectural
 
 ## 1. Code Standards & JavaScript (GJS) Best Practices
 
-- **ES Modules (ESM):** All runtime scripts (`extension.js`, `prefs.js`, `core/config.js`) must be written using standard ECMAScript modules compatible with modern GNOME Shell (45+).
+- **ES Modules (ESM):** All runtime scripts (`extension.js`, `prefs.js`, `core/config.js`, `src/settings/data.js`, `src/utils/logger.js`) must be written using standard ECMAScript modules compatible with modern GNOME Shell (45+).
 - **JSDoc Documentation:** Every class, method, and private helper function must be documented using clear JSDoc comments detailing parameters, return types, and visibility (`@private`).
 - **Strict Null/Undefined Hygiene:** Always validate object existence and schema defaults defensively before runtime property access.
 
@@ -15,14 +15,15 @@ This document defines the coding standards, security requirements, architectural
 ## 2. Security & Fuzzing Guidelines
 
 - **No Shell String Evaluation:** Never use `GLib.spawn_command_line_async` or shell-evaluated strings. Always spawn external binaries via `Gio.Subprocess` (or `Gio.SubprocessLauncher`) using pinned absolute binary paths and explicit `argv` arrays.
-- **Input Sanitization:** Enforce `<choices>` and `<range>` constraints in GSettings XML schemas and re-validate all values (`noise-type`, `icon-style`, `volume` via `Number.isFinite`) in JavaScript before constructing process arguments or file paths.
+- **Input Sanitization:** Enforce `<choices>` and `<range>` constraints in GSettings XML schemas and re-validate all values (`noise-type`, `icon-style`, `volume` via `Number.isFinite`) in JavaScript (`core/config.js` and `src/settings/data.js`) before constructing process arguments or file paths.
+- **Sanitized Conditional Logging:** Route runtime and preferences diagnostics through `src/utils/logger.js`, gated by the `enable-logging` GSettings key, so logs remain silent by default and strip ASCII/C1 control characters (capped to 256 chars) when enabled.
 - **Automated Boundary Verification:** Maintain and run the standalone GJS property and fuzz suite (`gjs -m tests/fuzz-config.js`) whenever modifying configuration catalogs, sanitization helpers, argument construction, or D-Bus `GVariant` decoders.
 
 ---
 
 ## 3. UI/UX & Accessibility (a11y) Standards
 
-- **GNOME HIG Compliance:** Utilize standard Libadwaita widgets (`Adw.ComboRow`, `Adw.ActionRow.add_suffix`) in `prefs.js` and `QuickSettings` / `PopupMenu` widgets (`setOrnament`) in `extension.js`.
+- **GNOME HIG Compliance:** Utilize standard Libadwaita widgets (`Adw.ComboRow`, `Adw.SwitchRow`, `Adw.ActionRow.add_suffix`) in `prefs.js` and `QuickSettings` / `PopupMenu` widgets (`setOrnament`) in `extension.js`.
 - **Accessibility Names:** All interactive Shell widgets must provide explicit `accessible_name` (`accessibleName`) properties, and `Adw.ActionRow` controls must bind `set_activatable_widget()` for Orca compatibility.
 
 ---

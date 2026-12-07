@@ -36,6 +36,8 @@ import {
   sanitizeNoiseType,
   sanitizeVolume,
 } from './core/config.js';
+import { SETTING_KEYS, createSettingsData } from './src/settings/data.js';
+import { logger } from './src/utils/logger.js';
 
 /**
  * Namespaced CSS class applied to the active noise profile menu item.
@@ -111,7 +113,11 @@ const GenerativeNoiseToggle = GObject.registerClass(
         menuItem.connectObject(
           'activate',
           () => {
-            this._extension?._settings?.set_string('noise-type', profile.type);
+            logger.debug(
+              this._extension?._isLoggingEnabled() ?? false,
+              `Menu item activated for profile "${profile.type}".`
+            );
+            this._extension?._settingsData?.NOISE_TYPE.set(profile.type);
           },
           this
         );
@@ -316,10 +322,11 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
    */
   enable() {
     this._settings = this.getSettings();
+    this._settingsData = createSettingsData(this._settings);
 
     // Resolve user icon style preference with fallback validation
     this._currentIconStyle = sanitizeIconStyle(
-      this._settings.get_string('icon-style')
+      this._settingsData.ICON_STYLE.get()
     );
     this._customGIcon = this._resolveIcon(this._currentIconStyle);
 
@@ -337,18 +344,24 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
 
     // Validate and load noise profile type and volume bounds via core/config.js
     this._currentNoiseType = sanitizeNoiseType(
-      this._settings.get_string('noise-type')
+      this._settingsData.NOISE_TYPE.get()
     );
-    this._currentVolume = sanitizeVolume(this._settings.get_double('volume'));
+    this._currentVolume = sanitizeVolume(this._settingsData.VOLUME.get());
     this._currentNoiseName = this._getDisplayName(this._currentNoiseType);
+
+    logger.info(
+      this._isLoggingEnabled(),
+      `Enabling extension (profile=${this._currentNoiseType}, volume=${this._currentVolume.toFixed(4)}, icon=${this._currentIconStyle}).`
+    );
 
     // Register Quick Settings system indicator defensively
     this._indicator = new GenerativeNoiseIndicator(this);
     if (Main.panel?.statusArea?.quickSettings?.addExternalIndicator) {
       Main.panel.statusArea.quickSettings.addExternalIndicator(this._indicator);
     } else {
-      console.warn(
-        '[GenerativeNoise] Quick Settings panel is unavailable; indicator not registered.'
+      logger.warn(
+        this._isLoggingEnabled(),
+        'Quick Settings panel is unavailable; indicator not registered.'
       );
     }
     this._syncIndicator();
@@ -356,24 +369,37 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
     // Listen for GSettings configuration updates
     this._settingsChangedId = this._settings.connect(
       'changed',
-      (settings, key) => {
-        if (key === 'noise-type') {
-          const newType = settings.get_string('noise-type');
+      (_settings, key) => {
+        if (key === SETTING_KEYS.NOISE_TYPE) {
+          const newType = this._settingsData.NOISE_TYPE.get();
           if (VALID_NOISE_TYPES.has(newType)) {
             this._currentNoiseType = newType;
             this._currentNoiseName = this._getDisplayName(
               this._currentNoiseType
+            );
+            logger.debug(
+              this._isLoggingEnabled(),
+              `Noise profile changed to "${newType}".`
             );
             if (this._isPlaying) {
               this._startAudioStream();
             } else {
               this._syncIndicator();
             }
+          } else {
+            logger.warn(
+              this._isLoggingEnabled(),
+              `Ignoring invalid noise-type value "${newType}".`
+            );
           }
-        } else if (key === 'volume') {
-          const newVol = settings.get_double('volume');
+        } else if (key === SETTING_KEYS.VOLUME) {
+          const newVol = this._settingsData.VOLUME.get();
           if (typeof newVol === 'number' && Number.isFinite(newVol)) {
             this._currentVolume = sanitizeVolume(newVol);
+            logger.debug(
+              this._isLoggingEnabled(),
+              `Volume changed to ${this._currentVolume.toFixed(4)}.`
+            );
             if (this._isPlaying) {
               if (this._volumeRestartTimeoutId) {
                 GLib.Source.remove(this._volumeRestartTimeoutId);
@@ -384,26 +410,58 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
                 () => {
                   this._volumeRestartTimeoutId = null;
                   if (this._isPlaying) {
+                    logger.debug(
+                      this._isLoggingEnabled(),
+                      'Restarting audio stream after volume change debounce.'
+                    );
                     this._startAudioStream();
                   }
                   return GLib.SOURCE_REMOVE;
                 }
               );
             }
+          } else {
+            logger.warn(
+              this._isLoggingEnabled(),
+              `Ignoring non-finite volume value "${newVol}".`
+            );
           }
-        } else if (key === 'icon-style') {
-          const newStyle = settings.get_string('icon-style');
+        } else if (key === SETTING_KEYS.ICON_STYLE) {
+          const newStyle = this._settingsData.ICON_STYLE.get();
           if (VALID_ICON_STYLES.has(newStyle)) {
             this._currentIconStyle = newStyle;
             this._customGIcon = this._resolveIcon(newStyle);
             this._indicator?.updateIcon(this._customGIcon);
+            logger.debug(
+              this._isLoggingEnabled(),
+              `Icon style changed to "${newStyle}".`
+            );
+          } else {
+            logger.warn(
+              this._isLoggingEnabled(),
+              `Ignoring invalid icon-style value "${newStyle}".`
+            );
           }
+        } else if (key === SETTING_KEYS.ENABLE_LOGGING) {
+          logger.info(
+            this._isLoggingEnabled(),
+            'Verbose debug logging enabled.'
+          );
         }
       }
     );
 
     // Setup system sleep/resume lifecycle hooks via logind D-Bus proxy
     this._setupPowerManagerListener();
+  }
+
+  /**
+   * Checks whether verbose journal logging is currently enabled in GSettings.
+   * @returns {boolean} True when the `enable-logging` preference is active.
+   * @private
+   */
+  _isLoggingEnabled() {
+    return Boolean(this._settingsData?.ENABLE_LOGGING.get());
   }
 
   /**
@@ -431,6 +489,10 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
     for (const candidate of TRUSTED_GST_PATHS) {
       if (GLib.file_test(candidate, GLib.FileTest.IS_EXECUTABLE)) {
         this._gstBinaryPath = candidate;
+        logger.debug(
+          this._isLoggingEnabled(),
+          `Resolved GStreamer binary at ${candidate}.`
+        );
         return candidate;
       }
     }
@@ -470,6 +532,10 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
    */
   _togglePlayback() {
     this._wasPlayingBeforeSleep = false;
+    logger.debug(
+      this._isLoggingEnabled(),
+      `Toggling playback (currently ${this._isPlaying ? 'playing' : 'stopped'}).`
+    );
     if (!this._isPlaying) {
       this._startAudioStream();
     } else {
@@ -491,8 +557,9 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
     try {
       const gstBinaryPath = this._resolveGstBinary();
       if (!gstBinaryPath) {
-        console.error(
-          '[GenerativeNoise] Trusted gst-launch-1.0 binary not found.'
+        logger.error(
+          this._isLoggingEnabled(),
+          'Trusted gst-launch-1.0 binary not found.'
         );
         Main.notifyError(
           _('Generative Noise'),
@@ -520,6 +587,11 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
         this._currentVolume
       );
 
+      logger.info(
+        this._isLoggingEnabled(),
+        `Starting audio stream (profile=${this._currentNoiseType}, volume=${this._currentVolume.toFixed(4)}).`
+      );
+
       const launcher = Gio.SubprocessLauncher.new(
         Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE
       );
@@ -541,6 +613,10 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
             return;
           }
           // Subprocess was already reaped or wait failed
+          logger.debug(
+            this._isLoggingEnabled(),
+            `Subprocess wait completed with error: ${e.message}`
+          );
         }
 
         // Only update UI state if this subprocess is still the active one;
@@ -557,7 +633,7 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
         }
       });
     } catch (e) {
-      console.error(`[GenerativeNoise] Stream execution failed: ${e.message}`);
+      logger.error(this._isLoggingEnabled(), 'Stream execution failed', e);
       Main.notifyError(
         _('Generative Noise'),
         _('Could not initialize procedural audio stream.')
@@ -575,7 +651,10 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
    */
   _onProcessExited(exitDescription) {
     if (!this._indicator) return;
-    console.debug(`[GenerativeNoise] Process exited (${exitDescription})`);
+    logger.debug(
+      this._isLoggingEnabled(),
+      `Process exited (${exitDescription}).`
+    );
     this._isPlaying = false;
     this._syncIndicator();
   }
@@ -604,6 +683,10 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
     if (this._subprocess) {
       const procToStop = this._subprocess;
       this._subprocess = null;
+      logger.info(
+        this._isLoggingEnabled(),
+        `Stopping audio stream via ${forceImmediate ? 'SIGKILL' : 'SIGTERM'}.`
+      );
       try {
         if (forceImmediate) {
           procToStop.force_exit();
@@ -612,7 +695,10 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
         }
       } catch (e) {
         // Process may have already exited naturally before signal delivery
-        console.debug(`[GenerativeNoise] Signal delivery note: ${e.message}`);
+        logger.debug(
+          this._isLoggingEnabled(),
+          `Signal delivery note: ${e.message}`
+        );
       }
     }
     this._isPlaying = false;
@@ -669,6 +755,10 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
             }
 
             this._loginProxy = proxy;
+            logger.debug(
+              this._isLoggingEnabled(),
+              'Connected to login1 PrepareForSleep D-Bus signal.'
+            );
             this._prepareForSleepId = this._loginProxy.connect(
               'g-signal',
               (_proxy, _senderName, signalName, parameters) => {
@@ -677,12 +767,24 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
                 }
                 const isSleeping = parsePrepareForSleepVariant(parameters);
                 if (isSleeping === null) {
+                  logger.warn(
+                    this._isLoggingEnabled(),
+                    'Ignoring malformed PrepareForSleep D-Bus signal payload.'
+                  );
                   return;
                 }
                 if (isSleeping && this._isPlaying) {
+                  logger.info(
+                    this._isLoggingEnabled(),
+                    'System entering sleep; pausing active audio stream.'
+                  );
                   this._stopAudioStream();
                   this._wasPlayingBeforeSleep = true;
                 } else if (!isSleeping && this._wasPlayingBeforeSleep) {
+                  logger.info(
+                    this._isLoggingEnabled(),
+                    'System resumed from sleep; restarting audio stream.'
+                  );
                   this._wasPlayingBeforeSleep = false;
                   this._startAudioStream();
                 }
@@ -692,15 +794,17 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
             if (e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED)) {
               return;
             }
-            console.warn(
-              `[GenerativeNoise] Could not bind to login1 power manager: ${e.message}`
+            logger.warn(
+              this._isLoggingEnabled(),
+              `Could not bind to login1 power manager: ${e.message}`
             );
           }
         }
       );
     } catch (e) {
-      console.warn(
-        `[GenerativeNoise] Could not initiate login1 proxy creation: ${e.message}`
+      logger.warn(
+        this._isLoggingEnabled(),
+        `Could not initiate login1 proxy creation: ${e.message}`
       );
     }
   }
@@ -711,6 +815,9 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
    * @returns {void}
    */
   disable() {
+    const loggingEnabled = this._isLoggingEnabled();
+    logger.info(loggingEnabled, 'Disabling extension.');
+
     if (this._volumeRestartTimeoutId) {
       GLib.Source.remove(this._volumeRestartTimeoutId);
       this._volumeRestartTimeoutId = null;
@@ -727,6 +834,7 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
       this._settings.disconnect(this._settingsChangedId);
     }
     this._settingsChangedId = null;
+    this._settingsData = null;
     this._settings = null;
 
     // Cancel any in-flight async D-Bus proxy creation to prevent stale
@@ -753,5 +861,7 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
     this._currentNoiseName = null;
     this._currentVolume = null;
     this._wasPlayingBeforeSleep = false;
+
+    logger.debug(loggingEnabled, 'Extension disabled and resources cleared.');
   }
 }

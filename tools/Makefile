@@ -106,6 +106,7 @@ zip: lint test schemas clean
 	$(GNOME_EXTENSIONS) pack . \
 		--force \
 		--extra-source=core \
+		--extra-source=src \
 		--extra-source=icons \
 		--extra-source=LICENSE \
 		--schema="$(SCHEMA_XML)" \

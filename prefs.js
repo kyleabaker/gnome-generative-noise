@@ -2,8 +2,8 @@
  * @file prefs.js
  * @brief Preferences window for Generative Noise (Libadwaita)
  * @description Provides a native, HIG-compliant settings panel for configuring
- *              all procedural noise algorithms, output volume, and icon styles
- *              using unified Adw.ComboRow bindings with visual previews.
+ *              all procedural noise algorithms, output volume, icon styles,
+ *              verbose journal logging, and default configuration reset.
  */
 
 import Adw from 'gi://Adw';
@@ -16,11 +16,16 @@ import {
 } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 import {
   ICON_OPTIONS,
-  MAX_VOLUME,
-  MIN_VOLUME,
   NOISE_PROFILES,
   resolveIconGIcon,
 } from './core/config.js';
+import {
+  ENABLE_LOGGING_KEY,
+  SETTING_KEYS,
+  SETTING_RANGES,
+  createSettingsData,
+} from './src/settings/data.js';
+import { logger } from './src/utils/logger.js';
 
 /**
  * Default width in pixels for the preferences window.
@@ -51,6 +56,16 @@ const VOLUME_PAGE_INCREMENT = 0.1;
  * @type {number}
  */
 const VOLUME_SCALE_WIDTH = 220;
+
+/**
+ * Non-diagnostic GSettings keys reset alongside `enable-logging`.
+ * @type {ReadonlyArray<string>}
+ */
+const PREFERENCE_KEYS = Object.freeze([
+  SETTING_KEYS.NOISE_TYPE,
+  SETTING_KEYS.VOLUME,
+  SETTING_KEYS.ICON_STYLE,
+]);
 
 /**
  * @class ChoiceOptionItem
@@ -163,21 +178,34 @@ function createChoiceListFactory(showIcon) {
  * @param {Adw.ComboRow} row - Target ComboRow populated with ChoiceOptionItem models.
  * @param {Gio.Settings} settings - Extension GSettings instance.
  * @param {string} key - GSettings string key name.
+ * @param {{get: () => string, set: (value: string) => void}} accessor - Validated settings accessor from `createSettingsData`.
  * @param {Array<{key: string}>} options - Ordered option list matching the ComboRow model.
+ * @param {() => boolean} isLoggingEnabled - Returns whether verbose logging is enabled.
  * @returns {number} Connected GSettings signal handler ID.
  * @private
  */
-function bindStringComboRow(row, settings, key, options) {
+function bindStringComboRow(
+  row,
+  settings,
+  key,
+  accessor,
+  options,
+  isLoggingEnabled
+) {
   const syncFromSettings = () => {
-    const currentValue = settings.get_string(key);
+    const currentValue = accessor.get();
     const currentIndex = options.findIndex((opt) => opt.key === currentValue);
     if (currentIndex !== -1) {
       if (row.get_selected() !== currentIndex) {
         row.set_selected(currentIndex);
       }
     } else {
+      logger.warn(
+        isLoggingEnabled(),
+        `Resetting invalid "${key}" setting value "${currentValue}" to default.`
+      );
       settings.reset(key);
-      const resetValue = settings.get_string(key);
+      const resetValue = accessor.get();
       const resetIndex = options.findIndex((opt) => opt.key === resetValue);
       row.set_selected(resetIndex !== -1 ? resetIndex : 0);
     }
@@ -187,13 +215,17 @@ function bindStringComboRow(row, settings, key, options) {
 
   row.connect('notify::selected', (comboRow) => {
     const selectedItem = comboRow.get_selected_item();
-    if (selectedItem && settings.get_string(key) !== selectedItem.key) {
-      settings.set_string(key, selectedItem.key);
+    if (selectedItem && accessor.get() !== selectedItem.key) {
+      accessor.set(selectedItem.key);
+      logger.debug(
+        isLoggingEnabled(),
+        `Updated "${key}" preference to "${selectedItem.key}".`
+      );
     }
   });
 
   return settings.connect(`changed::${key}`, () => {
-    const updatedValue = settings.get_string(key);
+    const updatedValue = accessor.get();
     const updatedIndex = options.findIndex((opt) => opt.key === updatedValue);
     if (updatedIndex !== -1 && row.get_selected() !== updatedIndex) {
       row.set_selected(updatedIndex);
@@ -215,8 +247,12 @@ export default class GenerativeNoisePreferences extends ExtensionPreferences {
     window.set_default_size(PREFS_DEFAULT_WIDTH, PREFS_DEFAULT_HEIGHT);
 
     const settings = this.getSettings();
+    const settingsData = createSettingsData(settings);
+    const isLoggingEnabled = () => Boolean(settingsData.ENABLE_LOGGING.get());
     const page = new Adw.PreferencesPage();
     const settingsSignalIds = [];
+
+    logger.debug(isLoggingEnabled(), 'Opening preferences window.');
 
     // Group 1: Audio & Playback Settings
     const audioGroup = new Adw.PreferencesGroup({
@@ -255,7 +291,14 @@ export default class GenerativeNoisePreferences extends ExtensionPreferences {
     });
 
     settingsSignalIds.push(
-      bindStringComboRow(profileRow, settings, 'noise-type', noiseOptions)
+      bindStringComboRow(
+        profileRow,
+        settings,
+        SETTING_KEYS.NOISE_TYPE,
+        settingsData.NOISE_TYPE,
+        noiseOptions,
+        isLoggingEnabled
+      )
     );
     audioGroup.add(profileRow);
 
@@ -268,8 +311,8 @@ export default class GenerativeNoisePreferences extends ExtensionPreferences {
     const volumeScale = new Gtk.Scale({
       orientation: Gtk.Orientation.HORIZONTAL,
       adjustment: new Gtk.Adjustment({
-        lower: MIN_VOLUME,
-        upper: MAX_VOLUME,
+        lower: SETTING_RANGES.VOLUME.min,
+        upper: SETTING_RANGES.VOLUME.max,
         step_increment: VOLUME_STEP_INCREMENT,
         page_increment: VOLUME_PAGE_INCREMENT,
       }),
@@ -280,7 +323,7 @@ export default class GenerativeNoisePreferences extends ExtensionPreferences {
     });
 
     settings.bind(
-      'volume',
+      SETTING_KEYS.VOLUME,
       volumeScale.adjustment,
       'value',
       Gio.SettingsBindFlags.DEFAULT
@@ -324,11 +367,67 @@ export default class GenerativeNoisePreferences extends ExtensionPreferences {
     });
 
     settingsSignalIds.push(
-      bindStringComboRow(iconRow, settings, 'icon-style', iconOptions)
+      bindStringComboRow(
+        iconRow,
+        settings,
+        SETTING_KEYS.ICON_STYLE,
+        settingsData.ICON_STYLE,
+        iconOptions,
+        isLoggingEnabled
+      )
     );
     appearanceGroup.add(iconRow);
 
+    // Group 3: Diagnostics
+    const diagnosticsGroup = new Adw.PreferencesGroup({
+      title: _('Diagnostics'),
+    });
+
+    const loggingRow = new Adw.SwitchRow({
+      title: _('Enable Logging'),
+      subtitle: _('Write verbose debug logs to the GNOME Shell journal.'),
+    });
+    settings.bind(
+      ENABLE_LOGGING_KEY,
+      loggingRow,
+      'active',
+      Gio.SettingsBindFlags.DEFAULT
+    );
+    diagnosticsGroup.add(loggingRow);
+
+    const resetButton = new Gtk.Button({
+      label: _('Reset to Defaults'),
+      valign: Gtk.Align.CENTER,
+    });
+    resetButton.add_css_class('destructive-action');
+    resetButton.connect('clicked', () => {
+      logger.info(
+        isLoggingEnabled(),
+        'Resetting all preferences to their default values.'
+      );
+      for (const key of PREFERENCE_KEYS) {
+        settings.reset(key);
+      }
+      settings.reset(ENABLE_LOGGING_KEY);
+    });
+
+    const resetRow = new Adw.ActionRow({
+      title: _('Restore Default Configuration'),
+      subtitle: _(
+        'Reset all audio, appearance, and logging preferences to their defaults.'
+      ),
+    });
+    resetRow.add_suffix(resetButton);
+    resetRow.set_activatable_widget(resetButton);
+    diagnosticsGroup.add(resetRow);
+    page.add(diagnosticsGroup);
+
     const disconnectSettingsSignals = () => {
+      if (settingsSignalIds.length === 0) return;
+      logger.debug(
+        isLoggingEnabled(),
+        'Disconnecting preferences settings signals.'
+      );
       while (settingsSignalIds.length > 0) {
         const signalId = settingsSignalIds.pop();
         if (signalId !== null && signalId !== undefined) {
