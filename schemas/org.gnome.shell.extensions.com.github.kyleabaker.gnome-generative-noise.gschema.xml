@@ -48,5 +48,12 @@
         Floating point volume multiplier ranging from 0.0 to 1.0.
       </description>
     </key>
+    <key name="enable-logging" type="b">
+      <default>false</default>
+      <summary>Enable Logging</summary>
+      <description>
+        Write verbose debug logs to the GNOME Shell journal.
+      </description>
+    </key>
   </schema>
 </schemalist>

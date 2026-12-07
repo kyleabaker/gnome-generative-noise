@@ -26,6 +26,11 @@ gnome-generative-noise@kyleabaker.github.com/
 ├── stylesheet.css                                         # HIG-compliant namespaced styling for Quick Settings menu items
 ├── core/
 │   └── config.js                                          # Shared Shell/GTK-independent catalogs, sanitizers, argv & GVariant helpers
+├── src/
+│   ├── settings/
+│   │   └── data.js                                        # Validated GSettings key constants, defaults, ranges, and accessor factory
+│   └── utils/
+│       └── logger.js                                      # Gated, control-character-sanitized console logger ([GnomeGenerativeNoise])
 ├── icons/                                                 # Scalable SVG icon assets for multiple status icon styles
 ├── schemas/
 │   └── org.gnome.shell.extensions.com.github.kyleabaker.gnome-generative-noise.gschema.xml # Constrained GSettings schema
@@ -45,7 +50,13 @@ To adhere to DRY principles and preserve strict process isolation between `exten
 - Prototype-safe `Map` and `Set` lookups (`ICON_MAP`, `VALID_ICON_STYLES`, `VALID_NOISE_TYPES`, `NOISE_SHORT_NAMES`).
 - Pure sanitization and builder helpers (`sanitizeNoiseType`, `sanitizeIconStyle`, `sanitizeVolume`, `resolveIconFilename`, `resolveIconGIcon`, `buildGstArgv`, `parsePrepareForSleepVariant`), continuously verified in CI by `gjs -m tests/fuzz-config.js`.
 
-### B. Procedural Audio Engine (GStreamer Pipeline)
+### B. Settings Accessors & Diagnostics (`src/settings/data.js`, `src/utils/logger.js`)
+
+- **Settings Data Layer (`src/settings/data.js`):** Derives `NOISE_TYPE_OPTIONS`, `ICON_STYLE_OPTIONS`, `DEFAULT_SETTINGS`, `SETTING_RANGES`, `SETTING_KEYS`, and `ENABLE_LOGGING_KEY` directly from `core/config.js` to avoid duplication. `createSettingsData(settings)` provides defensive `.get()` / `.set()` accessors for `NOISE_TYPE`, `ICON_STYLE`, `VOLUME`, and `ENABLE_LOGGING` shared by `extension.js` and `prefs.js`, with whitelist checks, finite numeric clamping (normalizing `-0` to `+0`), boolean coercion, and null-safe defaults.
+- **Conditional Journal Logger (`src/utils/logger.js`):** Exports `logger` (`log`, `debug`, `info`, `warn`, `error`) gated by the `enable-logging` boolean GSettings key (disabled by default). Prefixes output with `[GnomeGenerativeNoise]`, strips ASCII/C1 control characters (including CR, LF, NUL, and ESC), and caps payloads at 256 characters to prevent journal/terminal escape injection.
+- **Preferences Diagnostics Group (`prefs.js`):** Adds a bottom **Diagnostics** `Adw.PreferencesGroup` exposing an `Adw.SwitchRow` bound to `enable-logging` and a destructive **Reset to Defaults** button (`Adw.ActionRow` suffix) that resets all audio, appearance, and logging keys to their schema defaults.
+
+### C. Procedural Audio Engine (GStreamer Pipeline)
 
 Instead of looping static buffers, the extension invokes GStreamer's mathematical sound source generator (`audiotestsrc`) piped directly into local audio hardware (`autoaudiosink`).
 
@@ -69,7 +80,7 @@ Instead of looping static buffers, the extension invokes GStreamer's mathematica
 
 All profile type identifiers and volume multipliers are constrained at the GSettings XML schema layer (`<choices>` / `<range>`) and re-validated in JavaScript via `core/config.js` before being passed into the process argument vector.
 
-### C. Quick Settings Integration
+### D. Quick Settings Integration
 
 The extension integrates natively into the GNOME Shell Quick Settings panel using two GObject-registered classes:
 
@@ -77,7 +88,7 @@ The extension integrates natively into the GNOME Shell Quick Settings panel usin
 - **`GenerativeNoiseToggle` (QuickMenuToggle):** A toggle button with an attached dropdown submenu. Clicking the toggle starts or stops playback. The submenu lists all available profiles using native `PopupMenu.Ornament.CHECK` indicators and the namespaced `.generative-noise-active-profile` CSS class. The submenu header icon also toggles playback on primary pointer click or touch end.
 - **Customizable Icons:** Users can select from multiple SVG icon styles (`medium-sharp`, `medium-wave`, `compact-sharp`, `compact-wave`, `solid-sharp`, `solid-centered`, or `default`) via GSettings. Icons are resolved lazily as `Gio.FileIcon` handles (without synchronous main-thread `query_exists()` calls) with fallback to `'audio-volume-high-symbolic'`.
 
-### D. Process Supervision & Watchdogs
+### E. Process Supervision & Watchdogs
 
 To guarantee system stability, background processes are managed robustly:
 
@@ -86,7 +97,7 @@ To guarantee system stability, background processes are managed robustly:
 - **Stale Callback Guard:** When switching profiles during active playback, a new subprocess replaces the previous one. An identity comparison (`this._subprocess === activeSubprocess`) ensures that only the callback for the currently active subprocess updates UI state — stale callbacks from replaced subprocesses are silently discarded.
 - **Direct Signal Delivery:** Process termination uses `Gio.Subprocess.send_signal(15)` (`SIGTERM`) during normal stops and `Gio.Subprocess.force_exit()` (`SIGKILL`) during extension disable or post-spawn error recovery.
 
-### E. Suspend & Resume Intelligence
+### F. Suspend & Resume Intelligence
 
 The extension binds to system sleep/resume notifications via the system D-Bus `org.freedesktop.login1` manager:
 
