@@ -28,16 +28,16 @@ Based strictly on the repository files, four trust boundaries cross into or out 
 
 ### 1.2 Enumerated External Inputs & Entry Points
 
-| Surface Category | Exact Location | Input / Mechanism | Trust Level & Validation Status |
-| :--- | :--- | :--- | :--- |
-| **`GSettings` Key (`noise-type`)** | `schemas/...gschema.xml:7-13`<br>`extension.js:367-370, 394-410, 498-502`<br>`prefs.js:159-170` | String (`type="s"`), default `'white-noise'` | **Partially hardened:** Checked against `VALID_NOISE_TYPES` `Set` in JS, but unconstrained (`type="s"`, no `<choices>`) in XML schema; one-way bound in `prefs.js`. |
-| **`GSettings` Key (`icon-style`)** | `schemas/...gschema.xml:14-21`<br>`extension.js:350-355, 419-428, 442-456`<br>`prefs.js:309-322` | String (`type="s"`), default `'medium-sharp'` | **Partially hardened:** Checked against `VALID_ICON_STYLES` at callers, but unconstrained in XML schema; `_resolveIcon()` indexes plain prototype-bearing `ICON_MAP` without internal guard. |
-| **`GSettings` Key (`volume`)** | `schemas/...gschema.xml:22-28`<br>`extension.js:373-377, 411-418, 515`<br>`prefs.js:179-197` | Double (`type="d"`), default `0.7` | **Weakly bounded / unthrottled:** No `<range>` in XML schema; `!Number.isNaN()` admits `±Infinity`; continuous `Gtk.Scale` updates spawn unbounded subprocesses on main thread. |
-| **System D-Bus Signal** | `extension.js:604-635` | `org.freedesktop.login1.Manager` `PrepareForSleep` | **Unvalidated `GVariant`:** Proxy created with `g-interface-info = null` and `Gio.DBusProxyFlags.NONE`; `parameters.get_child_value(0).get_boolean()` lacks signature check. |
-| **Subprocess Execution & Exit** | `extension.js:337, 509-546, 581-592` | `GLib.find_program_in_path`, `Gio.Subprocess.new`, `wait_async`, `send_signal(15)` | **Multiple lifecycle/TOCTOU gaps:** Unqualified `'gst-launch-1.0'` searched via `$PATH`; `wait_async(null, ...)` uncancellable; `proc.get_exit_status()` called without `get_if_exited()`. |
-| **Filesystem Reads** | `extension.js:445-451`<br>`prefs.js:250-255`<br>`icons/scalable/status/*.svg` | `this.dir.resolve_relative_path(...)`, `iconFile?.query_exists(null)`, `Gio.FileIcon` | **Synchronous main-thread I/O:** `query_exists(null)` blocks Mutter main loop. All 7 bundled SVGs are static vector paths (`fill="currentColor"`) with no `<script>` or external `xlink:href`. |
-| **Environment Variables** | `extension.js:337, 520` | Implicit `$PATH` & GStreamer env vars (`GST_PLUGIN_PATH`, etc.) | **Implicitly inherited:** `Gio.Subprocess.new` inherits `gnome-shell` process environment and `$PATH`. |
-| **Network / Clipboard / Windows / Exported D-Bus** | N/A | None (`Soup`, `St.Clipboard`, `Meta.Window`, `Gio.DBusExportedObject` absent) | **Absent (Confirmed):** Zero network sockets, clipboard reads, window-title readers, `eval()`, `new Function()`, or dynamic `import()`. |
+| Surface Category                                   | Exact Location                                                                                   | Input / Mechanism                                                                     | Trust Level & Validation Status                                                                                                                                                                |
+| :------------------------------------------------- | :----------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`GSettings` Key (`noise-type`)**                 | `schemas/...gschema.xml:7-13`<br>`extension.js:367-370, 394-410, 498-502`<br>`prefs.js:159-170`  | String (`type="s"`), default `'white-noise'`                                          | **Partially hardened:** Checked against `VALID_NOISE_TYPES` `Set` in JS, but unconstrained (`type="s"`, no `<choices>`) in XML schema; one-way bound in `prefs.js`.                            |
+| **`GSettings` Key (`icon-style`)**                 | `schemas/...gschema.xml:14-21`<br>`extension.js:350-355, 419-428, 442-456`<br>`prefs.js:309-322` | String (`type="s"`), default `'medium-sharp'`                                         | **Partially hardened:** Checked against `VALID_ICON_STYLES` at callers, but unconstrained in XML schema; `_resolveIcon()` indexes plain prototype-bearing `ICON_MAP` without internal guard.   |
+| **`GSettings` Key (`volume`)**                     | `schemas/...gschema.xml:22-28`<br>`extension.js:373-377, 411-418, 515`<br>`prefs.js:179-197`     | Double (`type="d"`), default `0.7`                                                    | **Weakly bounded / unthrottled:** No `<range>` in XML schema; `!Number.isNaN()` admits `±Infinity`; continuous `Gtk.Scale` updates spawn unbounded subprocesses on main thread.                |
+| **System D-Bus Signal**                            | `extension.js:604-635`                                                                           | `org.freedesktop.login1.Manager` `PrepareForSleep`                                    | **Unvalidated `GVariant`:** Proxy created with `g-interface-info = null` and `Gio.DBusProxyFlags.NONE`; `parameters.get_child_value(0).get_boolean()` lacks signature check.                   |
+| **Subprocess Execution & Exit**                    | `extension.js:337, 509-546, 581-592`                                                             | `GLib.find_program_in_path`, `Gio.Subprocess.new`, `wait_async`, `send_signal(15)`    | **Multiple lifecycle/TOCTOU gaps:** Unqualified `'gst-launch-1.0'` searched via `$PATH`; `wait_async(null, ...)` uncancellable; `proc.get_exit_status()` called without `get_if_exited()`.     |
+| **Filesystem Reads**                               | `extension.js:445-451`<br>`prefs.js:250-255`<br>`icons/scalable/status/*.svg`                    | `this.dir.resolve_relative_path(...)`, `iconFile?.query_exists(null)`, `Gio.FileIcon` | **Synchronous main-thread I/O:** `query_exists(null)` blocks Mutter main loop. All 7 bundled SVGs are static vector paths (`fill="currentColor"`) with no `<script>` or external `xlink:href`. |
+| **Environment Variables**                          | `extension.js:337, 520`                                                                          | Implicit `$PATH` & GStreamer env vars (`GST_PLUGIN_PATH`, etc.)                       | **Implicitly inherited:** `Gio.Subprocess.new` inherits `gnome-shell` process environment and `$PATH`.                                                                                         |
+| **Network / Clipboard / Windows / Exported D-Bus** | N/A                                                                                              | None (`Soup`, `St.Clipboard`, `Meta.Window`, `Gio.DBusExportedObject` absent)         | **Absent (Confirmed):** Zero network sockets, clipboard reads, window-title readers, `eval()`, `new Function()`, or dynamic `import()`.                                                        |
 
 ### 1.3 Session Mode Exposure (`unlock-dialog` Evaluation)
 
@@ -97,29 +97,33 @@ Inspection of `metadata.json:1-10` confirms `"session-modes"` is **not declared*
 2. **Async `login1` D-Bus Proxy Creation Race Across `disable()`/`enable()` (`extension.js:601-643, 669-684` — `[HIGH-02]`):** `_setupPowerManagerListener()` guards its async callback with `if (!this._settings) return;` (`extension.js:617`) rather than checking whether its `Gio.Cancellable` was cancelled. Across a rapid `enable()` (#1) -> `disable()` (#1) -> `enable()` (#2) sequence where Task #1 completed in the main-context queue prior to `cancel()`, `this._settings` is non-null again (recreated by `enable()` #2). Callback #1 connects `proxy1`, and Callback #2 subsequently overwrites `this._loginProxy` and `this._prepareForSleepId` without disconnecting `proxy1`, permanently leaking `proxy1`'s `'g-signal'` handler.
 3. **Post-Spawn Exception Orphan & Hung-Sink Leak (`extension.js:520-555, 581-592` — `[HIGH-04]`):** If `Gio.Subprocess.new()` succeeds (`extension.js:520`) and any subsequent statement in the `try` block throws (`extension.js:523-546`, e.g., `this._indicator` is `null`), the `catch` block (`extension.js:547-555`) sets `this._subprocess = null` without terminating the child process. Likewise, `_stopAudioStream()` sends only `SIGTERM` (`15`) and immediately nulls `this._subprocess` (`extension.js:584, 589`) with no `force_exit()` (`SIGKILL`) fallback if the audio sink hangs.
 4. **Uncancelled `wait_async(null, ...)` (`extension.js:533` — `[MEDIUM-07]`):** Passing `null` as the `Gio.Cancellable` keeps the async wait closure (capturing `this` and `activeSubprocess`) alive after `disable()` until child exit.
-5. **Inverted Signal Disconnection Order in `updateIcon()` (`extension.js:223-230` — `[MEDIUM-06]`):** `this.menu.setHeader(...)` (`extension.js:226`) executes *before* `this._connectHeaderIcon()` -> `this._disconnectHeaderIcon()` (`extension.js:228, 190`). If `setHeader` replaces `this.menu._headerIcon`, `disconnect(this._headerIconSignalId)` runs against the wrong `St.Icon` instance, emitting an uncaught C-level `GLib-GObject-CRITICAL` warning.
+5. **Inverted Signal Disconnection Order in `updateIcon()` (`extension.js:223-230` — `[MEDIUM-06]`):** `this.menu.setHeader(...)` (`extension.js:226`) executes _before_ `this._connectHeaderIcon()` -> `this._disconnectHeaderIcon()` (`extension.js:228, 190`). If `setHeader` replaces `this.menu._headerIcon`, `disconnect(this._headerIconSignalId)` runs against the wrong `St.Icon` instance, emitting an uncaught C-level `GLib-GObject-CRITICAL` warning.
 6. **TOCTOU Binary Existence Check (`extension.js:337` vs `extension.js:520` — `[MEDIUM-08]`):** `gst-launch-1.0` is checked once during `enable()` and spawned arbitrarily later by bare name in `_startAudioStream()`.
 
 ### 2.5 Vulnerability Chaining Analysis
 
 #### Chain A (Confirmed — MEDIUM + MEDIUM -> HIGH Compositor & Audio Subsystem DoS)
+
 1. **Hop 1 (`schemas/...gschema.xml:22-28` & `prefs.js:179-197`):** `volume` has no schema constraints and is bound directly via `settings.bind('volume', volumeScale.adjustment, 'value', Gio.SettingsBindFlags.DEFAULT)` without debouncing (`Gtk.Scale` writes on every pointer-motion frame at 60–144+ Hz, or a local script loops `dconf write`).
 2. **Hop 2 (`extension.js:411-418`):** Each `changed` signal for `'volume'` while `this._isPlaying === true` synchronously invokes `this._startAudioStream()` on the `gnome-shell` main thread.
 3. **Hop 3 (`extension.js:581-590` & `extension.js:520-533`):** `_stopAudioStream()` sends `SIGTERM` and immediately discards `this._subprocess = null`; `_startAudioStream()` synchronously executes `Gio.Subprocess.new(argv, Gio.SubprocessFlags.NONE)` (`fork()`/`execve()` in the compositor process) with inherited stdout/stderr and queues another uncancellable `wait_async(null, ...)` task.
 4. **Combined Impact:** Dragging the volume slider for a few seconds spawns hundreds of overlapping `gst-launch-1.0` processes, stalls Mutter frame rendering via main-thread `fork()`, exhausts PipeWire/PulseAudio client sockets, and floods `systemd-journald` (`[HIGH-01]`).
 
 #### Chain B (Confirmed — HIGH Race + HIGH Error-Path Leak -> Unstoppable Orphan Audio Process on Lock Screen)
+
 1. **Hop 1 (`extension.js:603-620`):** A rapid `enable()` -> `disable()` -> `enable()` cycle triggers the `_setupPowerManagerListener()` race (`[HIGH-02]`), leaving `proxy1` permanently connected to `org.freedesktop.login1.Manager` even after a later `disable()` (such as screen lock) sets `this._indicator = null` (`extension.js:660`).
 2. **Hop 2 (`extension.js:627-633`):** If `_wasPlayingBeforeSleep` was latched prior to `PrepareForSleep(false)` (or across duplicate proxy handlers), `proxy1` invokes `this._startAudioStream()` (`extension.js:631`) while disabled/locked (`this._indicator === null`).
 3. **Hop 3 (`extension.js:520-555`):** `Gio.Subprocess.new(argv, ...)` (`extension.js:520`) spawns `gst-launch-1.0`, then `this._indicator.updateIndicatorState(...)` (`extension.js:523`) throws `TypeError: can't access property "updateIndicatorState", this._indicator is null`. The `catch (e)` block (`extension.js:547-555`) logs an error, posts `Main.notifyError`, and sets `this._subprocess = null` **without terminating the running subprocess** (`[HIGH-04]`).
 4. **Combined Impact:** Audio plays continuously while the screen is locked and cannot be stopped via the extension UI or `disable()`, requiring manual `pkill gst-launch-1.0` from a terminal.
 
 #### Chain C (Confirmed — LOW `$PATH` Trust + MEDIUM TOCTOU -> Sandboxed App Compositor Escape)
+
 1. **Hop 1 (`extension.js:337`):** `GLib.find_program_in_path('gst-launch-1.0')` discards the resolved path string.
 2. **Hop 2 (`extension.js:509-520, 631`):** `Gio.Subprocess.new(['gst-launch-1.0', ...], ...)` resolves `argv[0]` dynamically via `gnome-shell`'s `$PATH` whenever the user clicks the toggle or the system wakes from sleep (`PrepareForSleep(false)`).
 3. **Combined Impact:** Where `~/.local/bin` precedes `/usr/bin` in the session `$PATH`, a Flatpak/Snap app with write access to `~/.local/bin` can drop a binary named `gst-launch-1.0` and achieve unconfined execution as a child of `gnome-shell` (`[MEDIUM-08]`).
 
 #### Chain D (Confirmed — MEDIUM Unlocked CI Install + MEDIUM Mutable Action Tags -> Release Supply-Chain Compromise)
+
 1. **Hop 1 (`.github/workflows/release.yaml:8-9, 30`):** Tag push `v*` triggers a workflow with `permissions: contents: write` that runs `npm install` (resolving floating `^` ranges in `package.json:25-34` instead of locked `npm ci`).
 2. **Hop 2 (`tools/Makefile:71-79, 93-109` & `.github/workflows/release.yaml:36, 48`):** `make -f tools/Makefile` runs `prettier --write` over `extension.js` and `prefs.js` before packaging `dist/${UUID}.zip`, which mutable tag `softprops/action-gh-release@v3` publishes to GitHub Releases (`README.md:117-121` instructs users to pipe the latest release asset directly into `gnome-extensions install --force`).
 
@@ -129,14 +133,14 @@ Inspection of `metadata.json:1-10` confirms `"session-modes"` is **not declared*
 
 ### 3.1 Fuzz-Worthy Entry Points & Input Classes
 
-| Target Function & Location | Signature | Why Fuzz-Worthy | Concrete Defensive QA Input Classes |
-| :--- | :--- | :--- | :--- |
-| **`_resolveIcon`**<br>`extension.js:442-456` | `_resolveIcon(styleKey)` | Indexes prototype-bearing `ICON_MAP[styleKey]` and feeds output to `this.dir.resolve_relative_path(...)`. | `Object.prototype` keys (`'__proto__'`, `'constructor'`, `'toString'`, `'valueOf'`), relative traversal strings (`'../../metadata.json'`, `'/'`), null bytes (`'default\0'`), empty string `''`, `null`, `undefined`, oversized strings (`'a'.repeat(65536)`). |
-| **GSettings Deserializers**<br>`extension.js:350-379`<br>`extension.js:391-430` | `(settings, key) => void` | Primary IPC boundary from dconf/`prefs.js` controlling subprocess `argv` and UI state. | IEEE-754 special doubles (`NaN`, `+Infinity`, `-Infinity`, `-0.0`, `Number.MIN_VALUE`, `Number.MAX_VALUE`, `-1e308`, `0.30000000000000004`), rapid 500-event alternating `noise-type`/`volume` floods, non-ASCII / RTL / zero-width UTF-8 strings. |
-| **`_startAudioStream`**<br>`extension.js:492-556` | `_startAudioStream()` | Constructs `gst-launch-1.0` `argv` and manages `Gio.Subprocess` + async reaping state machine. | Mutated internal state (`_currentVolume = NaN`, `Infinity`, `null`, `'0.5'`; `_currentNoiseType = ''`, `'__proto__'`), `_indicator = null` post-teardown invocation, rapid re-entrant calls before `wait_async` resolves, signal-killed child exit status. |
-| **`login1` Signal Handler**<br>`extension.js:620-635` | `(_proxy, _senderName, signalName, parameters) => void` | Unpacks untyped `GLib.Variant` from D-Bus `'g-signal'` without `GDBusInterfaceInfo`. | Empty tuple `new GLib.Variant('()', [])`, wrong primitive types `'(s)'`, `'(u)'`, `'(y)'`, nested variant `'(v)'`, multi-element tuple `'(bb)'`, `null` parameters, repeated `true -> true` or `false -> false` transitions without matching pair. |
-| **`updateState`**<br>`extension.js:238-255` | `updateState(isPlaying, noiseName, noiseType)` | Iterates `this._menuItems` and `this._profileLabels` plain objects and mutates Clutter actor labels. | Prototype keys for `noiseType` (`'toString'`, `'hasOwnProperty'`), `null`/`undefined` `noiseName`, rapid boolean toggling. |
-| **`fillPreferencesWindow` Lookups**<br>`prefs.js:159-170`<br>`prefs.js:309-322` | `findIndex((p) => p.key === currentType)` | Synchronizes persisted `GSettings` strings with `Adw.ComboRow` indices. | Out-of-whitelist persisted GSettings strings (`'invalid'`, `''`) verifying index `0` write-back behavior, rapid external GSettings mutations while preferences window is open. |
+| Target Function & Location                                                      | Signature                                               | Why Fuzz-Worthy                                                                                           | Concrete Defensive QA Input Classes                                                                                                                                                                                                                            |
+| :------------------------------------------------------------------------------ | :------------------------------------------------------ | :-------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`_resolveIcon`**<br>`extension.js:442-456`                                    | `_resolveIcon(styleKey)`                                | Indexes prototype-bearing `ICON_MAP[styleKey]` and feeds output to `this.dir.resolve_relative_path(...)`. | `Object.prototype` keys (`'__proto__'`, `'constructor'`, `'toString'`, `'valueOf'`), relative traversal strings (`'../../metadata.json'`, `'/'`), null bytes (`'default\0'`), empty string `''`, `null`, `undefined`, oversized strings (`'a'.repeat(65536)`). |
+| **GSettings Deserializers**<br>`extension.js:350-379`<br>`extension.js:391-430` | `(settings, key) => void`                               | Primary IPC boundary from dconf/`prefs.js` controlling subprocess `argv` and UI state.                    | IEEE-754 special doubles (`NaN`, `+Infinity`, `-Infinity`, `-0.0`, `Number.MIN_VALUE`, `Number.MAX_VALUE`, `-1e308`, `0.30000000000000004`), rapid 500-event alternating `noise-type`/`volume` floods, non-ASCII / RTL / zero-width UTF-8 strings.             |
+| **`_startAudioStream`**<br>`extension.js:492-556`                               | `_startAudioStream()`                                   | Constructs `gst-launch-1.0` `argv` and manages `Gio.Subprocess` + async reaping state machine.            | Mutated internal state (`_currentVolume = NaN`, `Infinity`, `null`, `'0.5'`; `_currentNoiseType = ''`, `'__proto__'`), `_indicator = null` post-teardown invocation, rapid re-entrant calls before `wait_async` resolves, signal-killed child exit status.     |
+| **`login1` Signal Handler**<br>`extension.js:620-635`                           | `(_proxy, _senderName, signalName, parameters) => void` | Unpacks untyped `GLib.Variant` from D-Bus `'g-signal'` without `GDBusInterfaceInfo`.                      | Empty tuple `new GLib.Variant('()', [])`, wrong primitive types `'(s)'`, `'(u)'`, `'(y)'`, nested variant `'(v)'`, multi-element tuple `'(bb)'`, `null` parameters, repeated `true -> true` or `false -> false` transitions without matching pair.             |
+| **`updateState`**<br>`extension.js:238-255`                                     | `updateState(isPlaying, noiseName, noiseType)`          | Iterates `this._menuItems` and `this._profileLabels` plain objects and mutates Clutter actor labels.      | Prototype keys for `noiseType` (`'toString'`, `'hasOwnProperty'`), `null`/`undefined` `noiseName`, rapid boolean toggling.                                                                                                                                     |
+| **`fillPreferencesWindow` Lookups**<br>`prefs.js:159-170`<br>`prefs.js:309-322` | `findIndex((p) => p.key === currentType)`               | Synchronizes persisted `GSettings` strings with `Adw.ComboRow` indices.                                   | Out-of-whitelist persisted GSettings strings (`'invalid'`, `''`) verifying index `0` write-back behavior, rapid external GSettings mutations while preferences window is open.                                                                                 |
 
 ### 3.2 Defensive Standalone GJS Property-Testing / Fuzzing Harness Outline (`gjs -m`)
 
@@ -291,24 +295,27 @@ print('[PASS] All defensive property and boundary invariants held.');
 
 ### CRITICAL
 
-*None identified.* The codebase avoids shell command string evaluation (`GLib.spawn_command_line_*`), avoids `eval()`/`Function()`, restricts `noise-type` against a static `Set` prior to `Gio.Subprocess.new()`, uses plain-text UI setters rather than Pango markup, and does not enable `unlock-dialog` session mode in `metadata.json`.
+_None identified._ The codebase avoids shell command string evaluation (`GLib.spawn_command_line_*`), avoids `eval()`/`Function()`, restricts `noise-type` against a static `Set` prior to `Gio.Subprocess.new()`, uses plain-text UI setters rather than Pango markup, and does not enable `unlock-dialog` session mode in `metadata.json`.
 
 ---
 
 ### HIGH
 
 #### `[HIGH-01]` Unthrottled `volume` Updates Trigger Main-Thread `Gio.Subprocess` Fork Storm and Journal Flood
+
 - **Location:** `extension.js:411-418`, `extension.js:520-533`, `extension.js:581-590`, `prefs.js:179-197`
 - **Verbatim Evidence:**
+
 ```js
 // prefs.js:192-197
-    settings.bind(
-      'volume',
-      volumeScale.adjustment,
-      'value',
-      Gio.SettingsBindFlags.DEFAULT
-    );
+settings.bind(
+  'volume',
+  volumeScale.adjustment,
+  'value',
+  Gio.SettingsBindFlags.DEFAULT
+);
 ```
+
 ```js
 // extension.js:411-418
         } else if (key === 'volume') {
@@ -320,12 +327,15 @@ print('[PASS] All defensive property and boundary invariants held.');
             }
           }
 ```
+
 ```js
 // extension.js:520
-      this._subprocess = Gio.Subprocess.new(argv, Gio.SubprocessFlags.NONE);
+this._subprocess = Gio.Subprocess.new(argv, Gio.SubprocessFlags.NONE);
 ```
+
 - **Mechanism & Impact:** `prefs.js:192-197` binds `volumeScale.adjustment.value` continuously to `GSettings` without debouncing. Dragging the slider while audio is playing (or writing rapidly to dconf from a local process) emits 60–144+ `changed` signals per second. Every signal synchronously executes `_startAudioStream()` on the Mutter compositor main thread: sending `SIGTERM` without waiting for exit, leaking temporary `wait_async(null, ...)` closures, calling `fork()`/`execve()` (`Gio.Subprocess.new`) on the frame-clock thread, opening dozens of simultaneous PipeWire/PulseAudio streams, and flooding `systemd-journald` via inherited `stdout`/`stderr` (`Gio.SubprocessFlags.NONE`).
 - **Remediation:** Debounce volume restarts in `extension.js` with a tracked `GLib.timeout_add` source (cleaned up in `disable()`), and silence child `stdout` via `Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE`:
+
 ```diff
 --- a/extension.js
 +++ b/extension.js
@@ -356,7 +366,7 @@ print('[PASS] All defensive property and boundary invariants held.');
 @@ -517,7 +527,10 @@
          'autoaudiosink',
        ];
- 
+
 -      this._subprocess = Gio.Subprocess.new(argv, Gio.SubprocessFlags.NONE);
 +      this._subprocess = Gio.Subprocess.new(
 +        argv,
@@ -375,8 +385,10 @@ print('[PASS] All defensive property and boundary invariants held.');
 ---
 
 #### `[HIGH-02]` Async `login1` D-Bus Proxy Creation Race Leaks Orphaned System-Bus Signal Listeners Across `disable()`/`enable()` Cycles
+
 - **Location:** `extension.js:601-643`, `extension.js:669-684`
 - **Verbatim Evidence:**
+
 ```js
 // extension.js:603-622
       this._proxyCreationCancellable = new Gio.Cancellable();
@@ -399,8 +411,10 @@ print('[PASS] All defensive property and boundary invariants held.');
             this._prepareForSleepId = this._loginProxy.connect(
               'g-signal',
 ```
+
 - **Mechanism & Impact:** `_setupPowerManagerListener()` checks `if (!this._settings) return;` (`extension.js:617`) instead of checking whether the specific `Gio.Cancellable` created for that invocation was cancelled. If `Gio.DBusProxy.new_for_bus` completes in GIO's task queue just before `disable()` calls `this._proxyCreationCancellable.cancel()`, and `enable()` runs again immediately (e.g., rapid screen lock/unlock or CLI toggle), `this._settings` is non-null again when Callback #1 dispatches. Callback #1 assigns `this._loginProxy = proxy1` and connects `'g-signal'`; Callback #2 then overwrites `this._loginProxy = proxy2` and `this._prepareForSleepId` **without disconnecting `proxy1`**. `proxy1` remains permanently leaked in `gnome-shell` across all subsequent `disable()` calls and lock-screen transitions (see Section 2.5 Chain B).
 - **Remediation:** Capture a per-invocation `const cancellable = new Gio.Cancellable();` in closure scope, verify `cancellable.is_cancelled()` and `this._proxyCreationCancellable !== cancellable`, disconnect any preexisting `this._loginProxy` defensively, and ignore `Gio.IOErrorEnum.CANCELLED`:
+
 ```diff
 --- a/extension.js
 +++ b/extension.js
@@ -425,7 +439,7 @@ print('[PASS] All defensive property and boundary invariants held.');
          (_source, result) => {
            try {
              const proxy = Gio.DBusProxy.new_for_bus_finish(result);
- 
+
 -            // Guard: extension may have been disabled during async proxy construction
 -            if (!this._settings) return;
 +            if (
@@ -435,7 +449,7 @@ print('[PASS] All defensive property and boundary invariants held.');
 +            ) {
 +              return;
 +            }
- 
+
              this._loginProxy = proxy;
 @@ -635,6 +643,9 @@
              );
@@ -451,27 +465,31 @@ print('[PASS] All defensive property and boundary invariants held.');
 ---
 
 #### `[HIGH-03]` Unchecked `proc.get_exit_status()` on Signal-Terminated Child Triggers `GLib-GIO-CRITICAL` (`WIFEXITED` Assertion Failure)
+
 - **Location:** `extension.js:532-546`
 - **Verbatim Evidence:**
-```js
-      const activeSubprocess = this._subprocess;
-      activeSubprocess.wait_async(null, (proc, result) => {
-        try {
-          proc.wait_finish(result);
-        } catch {
-          // Subprocess was already reaped or the wait was cancelled
-        }
 
-        // Only update UI state if this subprocess is still the active one;
-        // a newer stream may have already replaced it during profile switching
-        if (this._subprocess === activeSubprocess) {
-          this._subprocess = null;
-          this._onProcessExited(proc.get_exit_status());
-        }
-      });
+```js
+const activeSubprocess = this._subprocess;
+activeSubprocess.wait_async(null, (proc, result) => {
+  try {
+    proc.wait_finish(result);
+  } catch {
+    // Subprocess was already reaped or the wait was cancelled
+  }
+
+  // Only update UI state if this subprocess is still the active one;
+  // a newer stream may have already replaced it during profile switching
+  if (this._subprocess === activeSubprocess) {
+    this._subprocess = null;
+    this._onProcessExited(proc.get_exit_status());
+  }
+});
 ```
+
 - **Mechanism & Impact:** In GIO (`g_subprocess_get_exit_status`), calling `proc.get_exit_status()` asserts `g_return_val_if_fail(WIFEXITED(subprocess->status), 1)`. Whenever `gst-launch-1.0` terminates due to an unhandled signal (`SIGKILL`, `SIGSEGV`, `SIGABRT`, OOM killer, or external `kill -9`), `proc.get_if_exited()` is `false` and `proc.get_if_signaled()` is `true`. Calling `proc.get_exit_status()` unconditionally emits `GLib-GIO-CRITICAL **: g_subprocess_get_exit_status: assertion 'WIFEXITED (status)' failed` inside `gnome-shell`—crashing the entire GNOME Shell session if `G_DEBUG=fatal-criticals` is active—and also executes even if `wait_finish(result)` threw due to cancellation.
 - **Remediation:** Return early on `CANCELLED` inside `catch`, and check `proc.get_if_exited()` before calling `proc.get_exit_status()`:
+
 ```diff
 --- a/extension.js
 +++ b/extension.js
@@ -490,7 +508,7 @@ print('[PASS] All defensive property and boundary invariants held.');
 +            return;
 +          }
          }
- 
+
          // Only update UI state if this subprocess is still the active one;
          // a newer stream may have already replaced it during profile switching
          if (this._subprocess === activeSubprocess) {
@@ -507,8 +525,10 @@ print('[PASS] All defensive property and boundary invariants held.');
 ---
 
 #### `[HIGH-04]` Orphaned `gst-launch-1.0` Subprocess Survives `disable()` and Screen Lock on Post-Spawn Error or Hung Audio Sink
+
 - **Location:** `extension.js:520-555`, `extension.js:581-592`
 - **Verbatim Evidence:**
+
 ```js
 // extension.js:520-555
       this._subprocess = Gio.Subprocess.new(argv, Gio.SubprocessFlags.NONE);
@@ -530,6 +550,7 @@ print('[PASS] All defensive property and boundary invariants held.');
       this._subprocess = null;
     }
 ```
+
 ```js
 // extension.js:581-592
   _stopAudioStream() {
@@ -545,17 +566,19 @@ print('[PASS] All defensive property and boundary invariants held.');
     this._isPlaying = false;
   }
 ```
+
 - **Mechanism & Impact:** Two distinct failure paths orphan live audio subprocesses:
   1. In `_startAudioStream()`, if `Gio.Subprocess.new()` (`extension.js:520`) succeeds and any subsequent line (`523-546`) throws (for example, `this._indicator` is `null` in a raced callback), `catch (e)` (`extension.js:554`) overwrites `this._subprocess = null` **without terminating the already-running child process**.
   2. In `_stopAudioStream()`, `gst-launch-1.0` catches `SIGTERM` (`15`) to perform an orderly GStreamer `GST_STATE_NULL` transition on `autoaudiosink`. If PipeWire/PulseAudio or a Bluetooth A2DP sink is stalled, `gst-launch-1.0` blocks indefinitely after catching `SIGTERM`, while line `589` has already discarded `this._subprocess = null` with no `force_exit()` (`SIGKILL`) fallback—violating `AGENTS.md` §4 ("Orphan Prevention") even across `disable()` and screen lock.
 - **Remediation:** Guard `this._indicator` before spawning, call `this._stopAudioStream()` inside `catch (e)`, and escalate to `proc.force_exit()` if the process has not exited after a brief grace window (or immediately on `disable()` if needed):
+
 ```diff
 --- a/extension.js
 +++ b/extension.js
 @@ -495,6 +495,8 @@
    _startAudioStream() {
      this._stopAudioStream();
- 
+
 +    if (!this._indicator) return;
 +
      try {
@@ -603,15 +626,19 @@ print('[PASS] All defensive property and boundary invariants held.');
 ### MEDIUM
 
 #### `[MEDIUM-01]` EGO Rejection Blocker: `tools/Makefile` Omits `stylesheet.css` From Bundle While Including 296 KB `assets/` & `gschemas.compiled` Bloat
+
 - **Location:** `tools/Makefile:30`, `tools/Makefile:80-85`, `tools/Makefile:93-109`
 - **Verbatim Evidence:**
+
 ```makefile
 DIST_FILES := assets icons schemas src extension.js LICENSE metadata.json prefs.js README.md
 ```
+
 - **Mechanism & Impact:**
   1. `stylesheet.css` is missing from `DIST_FILES` (`tools/Makefile:30`), so the distributable `.zip` (`dist/gnome-generative-noise@kyleabaker.github.com.zip`) ships **without `stylesheet.css`**, breaking `.popup-menu-item.active-profile` styling (`extension.js:248`) for all `.zip`/release/EGO users.
   2. `assets/` (four PNG screenshots totaling 296 KB—77.5% of the 382 KB archive), `README.md`, and `schemas/gschemas.compiled` are bundled into the `.zip`, while nonexistent `src` emits a build warning. `extensions.gnome.org` reviewers reject bundles containing screenshot directories and unnecessary build artifacts, and recommend `gnome-extensions pack` for GNOME 45+.
 - **Remediation:** Replace manual `cp -r` + `zip -r` in `tools/Makefile` with `gnome-extensions pack`:
+
 ```diff
 --- a/tools/Makefile
 +++ b/tools/Makefile
@@ -657,18 +684,22 @@ DIST_FILES := assets icons schemas src extension.js LICENSE metadata.json prefs.
 ---
 
 #### `[MEDIUM-02]` EGO Rejection Blocker: Prohibited `"GNOME"` Trademark in `metadata.json` `"name"` and Unverified Shell Version `"51"`
+
 - **Location:** `metadata.json:3`, `metadata.json:5`
 - **Verbatim Evidence:**
+
 ```json
   "name": "GNOME Generative Noise",
   "description": "Procedural ambient noise generator using GStreamer math synthesis. Supports multiple noise profiles with persistent settings, sleep/wake awareness, and process watchdogs.",
   "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
 ```
+
 - **Mechanism & Impact:**
   1. Official EGO review and GNOME trademark guidelines prohibit using `"GNOME"` in an extension's `"name"` field in `metadata.json` (`"Generative Noise"` should be used, matching `AGENTS.md:3` and `ARCHITECTURE.md:3`).
   2. `"shell-version"` declares `"51"` (`[UNVERIFIED API CHANGE — CONFIRM AGAINST TARGET SHELL VERSION]`). EGO rejects untested future GNOME Shell major versions, especially when an extension accesses private QuickSettings widget internals (`this.menu._headerIcon` at `extension.js:191-215`).
   3. `"version": 1` (`metadata.json:9`) conflicts with `"version": "1.0.0"` (`package.json:3`) and produces mismatched GitHub release titles in `.github/workflows/release.yaml:51` (`Release v1.0.1 (v1)`). EGO deprecates manual `"version"` in favor of optional `"version-name"`.
 - **Remediation:**
+
 ```diff
 --- a/metadata.json
 +++ b/metadata.json
@@ -691,8 +722,10 @@ DIST_FILES := assets icons schemas src extension.js LICENSE metadata.json prefs.
 ---
 
 #### `[MEDIUM-03]` `volumeRow.set_child(volumeScale)` Destroys `Adw.ActionRow` Title, Subtitle, and Accessibility Label
+
 - **Location:** `prefs.js:174-199`
 - **Verbatim Evidence:**
+
 ```js
     // Volume Adjustment Row
     const volumeRow = new Adw.ActionRow({
@@ -703,8 +736,10 @@ DIST_FILES := assets icons schemas src extension.js LICENSE metadata.json prefs.
     volumeRow.set_child(volumeScale);
     audioGroup.add(volumeRow);
 ```
+
 - **Mechanism & Impact:** `Adw.ActionRow` stores its entire internal header layout (`title`, `subtitle`, prefixes, and suffixes) as its `Gtk.ListBoxRow` `child` widget. Calling `volumeRow.set_child(volumeScale)` (`prefs.js:198`) replaces and destroys `Adw.ActionRow`'s internal header box, rendering a bare, unlabeled slider row (visibly confirmed in `assets/screenshot-04.png`) and stripping screen-reader (`Orca`) label associations, violating `AGENTS.md` §3 ("GNOME HIG Compliance" & "Accessibility").
 - **Remediation:** Attach `volumeScale` via `volumeRow.add_suffix(volumeScale)` and set `activatable_widget`:
+
 ```diff
 --- a/prefs.js
 +++ b/prefs.js
@@ -716,7 +751,7 @@ DIST_FILES := assets icons schemas src extension.js LICENSE metadata.json prefs.
 +      width_request: 220,
        valign: Gtk.Align.CENTER,
      });
- 
+
 @@ -195,7 +196,8 @@
        'value',
        Gio.SettingsBindFlags.DEFAULT
@@ -730,32 +765,35 @@ DIST_FILES := assets icons schemas src extension.js LICENSE metadata.json prefs.
 ---
 
 #### `[MEDIUM-04]` Sleep/Wake Auto-Resume (`_wasPlayingBeforeSleep`) Broken Under Screen Lock and Desynchronizes Panel UI
+
 - **Location:** `extension.js:473-484`, `extension.js:620-635`, `extension.js:655-688`
 - **Verbatim Evidence:**
+
 ```js
 // extension.js:623-634
-                if (signalName === 'PrepareForSleep') {
-                  const isSleeping = parameters
-                    .get_child_value(0)
-                    .get_boolean();
-                  if (isSleeping && this._isPlaying) {
-                    this._stopAudioStream();
-                    this._wasPlayingBeforeSleep = true;
-                  } else if (!isSleeping && this._wasPlayingBeforeSleep) {
-                    this._startAudioStream();
-                    this._wasPlayingBeforeSleep = false;
-                  }
-                }
+if (signalName === 'PrepareForSleep') {
+  const isSleeping = parameters.get_child_value(0).get_boolean();
+  if (isSleeping && this._isPlaying) {
+    this._stopAudioStream();
+    this._wasPlayingBeforeSleep = true;
+  } else if (!isSleeping && this._wasPlayingBeforeSleep) {
+    this._startAudioStream();
+    this._wasPlayingBeforeSleep = false;
+  }
+}
 ```
+
 ```js
 // extension.js:687
-    this._wasPlayingBeforeSleep = false;
+this._wasPlayingBeforeSleep = false;
 ```
+
 - **Mechanism & Impact:**
   1. On standard GNOME configurations where suspending locks the screen, `ScreenShield` transitions `sessionMode` from `'user'` to `'unlock-dialog'`, invoking `disable()`. `disable()` stops audio, disconnects `_loginProxy`, and overwrites `this._wasPlayingBeforeSleep = false` (`extension.js:687`). Upon wake and unlock, `enable()` reinitializes `this._wasPlayingBeforeSleep = false` (`extension.js:360`), so playback **never** resumes after suspend when screen lock is enabled.
   2. When screen lock is disabled, `PrepareForSleep(true)` calls `this._stopAudioStream()` (`extension.js:628`) without calling `this._indicator.updateIndicatorState(false, ...)`. Because `_stopAudioStream()` nulls `this._subprocess` before `wait_async` fires, `_onProcessExited()` is skipped, leaving the top-bar icon visible and QuickToggle checked while audio is stopped if suspend is inhibited/aborted.
   3. Manual `_togglePlayback()` (`extension.js:473-484`) does not clear `this._wasPlayingBeforeSleep = false`, allowing a stale flag from an aborted suspend to unexpectedly start audio on a later `PrepareForSleep(false)` signal.
 - **Remediation:** Update UI state inside `_stopAudioStream()` (or immediately after `this._stopAudioStream()` in `PrepareForSleep`), clear `this._wasPlayingBeforeSleep = false` on manual `_togglePlayback()`, and if cross-lock-screen resume is desired, persist a boolean `resume-after-unlock` state or document that auto-resume applies only to unlocked suspend cycles:
+
 ```diff
 --- a/extension.js
 +++ b/extension.js
@@ -780,28 +818,33 @@ DIST_FILES := assets icons schemas src extension.js LICENSE metadata.json prefs.
 ---
 
 #### `[MEDIUM-05]` Synchronous Blocking Filesystem I/O on the GNOME Shell Main Thread and Unlock Notification Spam
+
 - **Location:** `extension.js:337-343`, `extension.js:442-456` (also `prefs.js:250-255` in preferences process)
 - **Verbatim Evidence:**
+
 ```js
 // extension.js:337-343
-    if (!GLib.find_program_in_path('gst-launch-1.0')) {
-      Main.notifyError(
-        'GNOME Generative Noise Error',
-        'GStreamer tool "gst-launch-1.0" is missing. Please install gstreamer1.0-tools.'
-      );
-      return;
-    }
+if (!GLib.find_program_in_path('gst-launch-1.0')) {
+  Main.notifyError(
+    'GNOME Generative Noise Error',
+    'GStreamer tool "gst-launch-1.0" is missing. Please install gstreamer1.0-tools.'
+  );
+  return;
+}
 ```
+
 ```js
 // extension.js:449-451
-    if (iconFile?.query_exists(null)) {
-      return new Gio.FileIcon({ file: iconFile });
-    }
+if (iconFile?.query_exists(null)) {
+  return new Gio.FileIcon({ file: iconFile });
+}
 ```
+
 - **Mechanism & Impact:**
   1. `iconFile?.query_exists(null)` (`extension.js:449`) performs synchronous `stat()` I/O on the Mutter compositor main thread during `enable()` (every login and screen unlock) and on every `'icon-style'` `GSettings` change (`extension.js:423`). `Gio.FileIcon` already resolves lazily when rendered by St/GTK texture caches without requiring a synchronous `query_exists(null)` pre-check for bundled extension files.
   2. `GLib.find_program_in_path('gst-launch-1.0')` (`extension.js:337`) synchronously `stat()`s every `$PATH` entry on every screen unlock, and `Main.notifyError(...)` (`extension.js:338-341`) spams desktop error banners on every unlock if GStreamer tools are absent (an EGO review anti-pattern—dependency errors should surface only when the user actively clicks the toggle to play audio).
 - **Remediation:** Remove synchronous `GLib.find_program_in_path` / `Main.notifyError` from `enable()` (handle missing binary on demand in `_startAudioStream()`'s `try/catch`), and construct `new Gio.FileIcon({ file: iconFile })` directly without `query_exists(null)`:
+
 ```diff
 --- a/extension.js
 +++ b/extension.js
@@ -844,8 +887,10 @@ DIST_FILES := assets icons schemas src extension.js LICENSE metadata.json prefs.
 ---
 
 #### `[MEDIUM-06]` Private GNOME Shell API Access (`this.menu._headerIcon`), Inverted Signal Disconnect Order, and Missing Mouse/Touch/a11y Guards
+
 - **Location:** `extension.js:189-230`
 - **Verbatim Evidence:**
+
 ```js
     _connectHeaderIcon() {
       this._disconnectHeaderIcon();
@@ -882,11 +927,13 @@ DIST_FILES := assets icons schemas src extension.js LICENSE metadata.json prefs.
       }
     }
 ```
+
 - **Mechanism & Impact:**
   1. `this.menu._headerIcon` (`extension.js:191-194, 209, 211`) reaches into a private underscore-prefixed property of GNOME Shell's `QuickToggleMenu`, risking breakage across GNOME Shell upgrades (`45`–`51`).
-  2. In `updateIcon(gicon)`, `this.menu.setHeader(...)` (`extension.js:226`) runs **before** `this._disconnectHeaderIcon()` (`extension.js:228` -> `190`). If `setHeader` replaces `_headerIcon`, `disconnect(this._headerIconSignalId)` runs on the *new* actor instance; in GLib/GJS, `g_signal_handler_disconnect` emits a C-level `GLib-GObject-CRITICAL` warning to journald rather than throwing a catchable JS Error, making the `try/catch` at `extension.js:210-214` ineffective.
+  2. In `updateIcon(gicon)`, `this.menu.setHeader(...)` (`extension.js:226`) runs **before** `this._disconnectHeaderIcon()` (`extension.js:228` -> `190`). If `setHeader` replaces `_headerIcon`, `disconnect(this._headerIconSignalId)` runs on the _new_ actor instance; in GLib/GJS, `g_signal_handler_disconnect` emits a C-level `GLib-GObject-CRITICAL` warning to journald rather than throwing a catchable JS Error, making the `try/catch` at `extension.js:210-214` ineffective.
   3. The `'button-release-event'` handler ignores `event.get_button()` (triggering playback on right-click, middle-click, or drag-release from elsewhere), ignores Wayland touchscreen `'touch-event'`s, lacks keyboard activation, and omits `accessible_name` (`AGENTS.md` §3 violation).
 - **Remediation:** Store the exact connected actor reference `this._headerIconActor`, disconnect **before** calling `this.menu.setHeader(...)`, filter for primary button (`Clutter.BUTTON_PRIMARY`) and `Clutter.EventType.TOUCH_END`, and set `accessible_name`:
+
 ```diff
 --- a/extension.js
 +++ b/extension.js
@@ -920,7 +967,7 @@ DIST_FILES := assets icons schemas src extension.js LICENSE metadata.json prefs.
          );
        }
      }
- 
+
      _disconnectHeaderIcon() {
 -      if (this._headerIconSignalId !== null && this.menu._headerIcon) {
 -        try {
@@ -934,7 +981,7 @@ DIST_FILES := assets icons schemas src extension.js LICENSE metadata.json prefs.
 +        this._headerIconActor = null;
        }
      }
- 
+
      updateIcon(gicon) {
        this.gicon = gicon;
        if (this.menu) {
@@ -949,20 +996,24 @@ DIST_FILES := assets icons schemas src extension.js LICENSE metadata.json prefs.
 ---
 
 #### `[MEDIUM-07]` Undisconnected Widget Signal Connections and Unchecked `_extension`/`_settings` Dereferences During Teardown
+
 - **Location:** `extension.js:143-145`, `extension.js:176-178`, `extension.js:196-198`, `extension.js:260-264`
 - **Verbatim Evidence:**
+
 ```js
 // extension.js:143-145
-      this.connect('clicked', () => {
-        this._extension._togglePlayback();
-      });
+this.connect('clicked', () => {
+  this._extension._togglePlayback();
+});
 ```
+
 ```js
 // extension.js:176-178
-        menuItem.connect('activate', () => {
-          this._extension._settings.set_string('noise-type', profile.type);
-        });
+menuItem.connect('activate', () => {
+  this._extension._settings.set_string('noise-type', profile.type);
+});
 ```
+
 ```js
 // extension.js:260-264
     destroy() {
@@ -971,10 +1022,12 @@ DIST_FILES := assets icons schemas src extension.js LICENSE metadata.json prefs.
       this._extension = null;
     }
 ```
+
 - **Mechanism & Impact:** Directly violates `AGENTS.md` §4 ("Every signal connected via `.connect()` ... must have a corresponding `.disconnect()` call") and §1 ("Strict Null/Undefined Hygiene"):
   1. `this.connect('clicked', ...)` (`extension.js:143`) and all 10 `menuItem.connect('activate', ...)` connections (`extension.js:176`) are never disconnected (neither tracked IDs nor `connectObject(this)`).
   2. Their closures access `this._extension._togglePlayback()` and `this._extension._settings.set_string(...)` without optional chaining even though `disable()` nulls `this._settings = null` (`extension.js:666`) and `destroy()` nulls `this._extension = null` (`extension.js:263`).
 - **Remediation:** Use GNOME Shell's `connectObject(..., this)` (which automatically disconnects when `this` is destroyed) and guard `this._extension?._settings`:
+
 ```diff
 --- a/extension.js
 +++ b/extension.js
@@ -993,7 +1046,7 @@ DIST_FILES := assets icons schemas src extension.js LICENSE metadata.json prefs.
 @@ -173,8 +177,12 @@
          const menuItem = new PopupMenu.PopupMenuItem(profile.name);
          this._profileLabels[profile.type] = profile.name;
- 
+
 -        menuItem.connect('activate', () => {
 -          this._extension._settings.set_string('noise-type', profile.type);
 -        });
@@ -1009,29 +1062,34 @@ DIST_FILES := assets icons schemas src extension.js LICENSE metadata.json prefs.
 ---
 
 #### `[MEDIUM-08]` Unqualified `'gst-launch-1.0'` Binary Execution via `$PATH` Search (TOCTOU & Sandbox Escape Vector)
+
 - **Location:** `extension.js:337`, `extension.js:509-520`
 - **Verbatim Evidence:**
+
 ```js
 // extension.js:337
     if (!GLib.find_program_in_path('gst-launch-1.0')) {
 ```
+
 ```js
 // extension.js:509-520
-      const argv = [
-        'gst-launch-1.0',
-        'audiotestsrc',
-        `wave=${this._currentNoiseType}`,
-        '!',
-        'volume',
-        `volume=${this._currentVolume.toFixed(4)}`,
-        '!',
-        'autoaudiosink',
-      ];
+const argv = [
+  'gst-launch-1.0',
+  'audiotestsrc',
+  `wave=${this._currentNoiseType}`,
+  '!',
+  'volume',
+  `volume=${this._currentVolume.toFixed(4)}`,
+  '!',
+  'autoaudiosink',
+];
 
-      this._subprocess = Gio.Subprocess.new(argv, Gio.SubprocessFlags.NONE);
+this._subprocess = Gio.Subprocess.new(argv, Gio.SubprocessFlags.NONE);
 ```
+
 - **Mechanism & Impact:** `argv[0]` is passed as the bare filename `'gst-launch-1.0'`, causing `g_spawn_async` to search `gnome-shell`'s `$PATH` dynamically on every playback toggle, profile change, volume adjustment, and wake-from-sleep event. If a user-writable directory (e.g., `~/.local/bin`) precedes `/usr/bin` in `$PATH`, a confined Flatpak/Snap application with write access to that directory can plant a malicious `gst-launch-1.0` binary and execute arbitrary code in the unconfined `gnome-shell` process context.
 - **Remediation:** Prefer trusted root-owned system binary paths (`/usr/bin/gst-launch-1.0`, `/bin/gst-launch-1.0`, `/run/current-system/sw/bin/gst-launch-1.0` for NixOS) via `Gio.SubprocessLauncher` with a sanitized `PATH`:
+
 ```diff
 --- a/extension.js
 +++ b/extension.js
@@ -1041,13 +1099,16 @@ DIST_FILES := assets icons schemas src extension.js LICENSE metadata.json prefs.
 +        this._gstBinaryPath || '/usr/bin/gst-launch-1.0',
          'audiotestsrc',
 ```
-*(In `enable()`, resolve against `['/usr/bin/gst-launch-1.0', '/run/current-system/sw/bin/gst-launch-1.0']` before falling back, or pass an explicit `Gio.SubprocessLauncher` with `launcher.setenv('PATH', '/usr/bin:/bin', true)`.)*
+
+_(In `enable()`, resolve against `['/usr/bin/gst-launch-1.0', '/run/current-system/sw/bin/gst-launch-1.0']` before falling back, or pass an explicit `Gio.SubprocessLauncher` with `launcher.setenv('PATH', '/usr/bin:/bin', true)`.)_
 
 ---
 
 #### `[MEDIUM-09]` Unvalidated `GVariant` Signature and Over-Broad Proxy Flags on `org.freedesktop.login1.Manager`
+
 - **Location:** `extension.js:604-626`
 - **Verbatim Evidence:**
+
 ```js
       Gio.DBusProxy.new_for_bus(
         Gio.BusType.SYSTEM,
@@ -1067,10 +1128,12 @@ DIST_FILES := assets icons schemas src extension.js LICENSE metadata.json prefs.
                     .get_child_value(0)
                     .get_boolean();
 ```
+
 - **Mechanism & Impact:**
   1. `Gio.DBusProxyFlags.NONE` causes GIO to fetch all D-Bus properties of `org.freedesktop.login1.Manager` over the system bus and subscribe to `PropertiesChanged` signals on every `enable()`/unlock despite zero properties ever being read.
   2. Passing `null` for `g-interface-info` leaves `parameters` untyped; `parameters.get_child_value(0).get_boolean()` (`extension.js:624-626`) triggers a C-level `GLib-CRITICAL` assertion failure if `parameters` is null, empty `()`, or not `(b)`.
 - **Remediation:** Combine `DO_NOT_LOAD_PROPERTIES | DO_NOT_AUTO_START` flags (shown in `[HIGH-02]`) with strict `GLib.VariantType` validation before unpacking:
+
 ```diff
 --- a/extension.js
 +++ b/extension.js
@@ -1092,8 +1155,10 @@ DIST_FILES := assets icons schemas src extension.js LICENSE metadata.json prefs.
 ---
 
 #### `[MEDIUM-10]` Unconstrained GSettings XML Schema (`noise-type`, `icon-style`, `volume`) and One-Way Desynchronized `Adw.ComboRow` Bindings
+
 - **Location:** `schemas/org.gnome.shell.extensions.com.github.kyleabaker.gnome-generative-noise.gschema.xml:7-28`, `prefs.js:159-170`, `prefs.js:309-322`
 - **Verbatim Evidence:**
+
 ```xml
 <!-- schemas/org.gnome.shell.extensions.com.github.kyleabaker.gnome-generative-noise.gschema.xml:7-28 -->
     <key name="noise-type" type="s">
@@ -1109,28 +1174,32 @@ DIST_FILES := assets icons schemas src extension.js LICENSE metadata.json prefs.
       ...
     </key>
 ```
+
 ```js
 // prefs.js:159-163
-    const currentType = settings.get_string('noise-type');
-    const currentIndex = noiseProfiles.findIndex((p) => p.key === currentType);
-    if (currentIndex !== -1) {
-      profileRow.set_selected(currentIndex);
-    }
+const currentType = settings.get_string('noise-type');
+const currentIndex = noiseProfiles.findIndex((p) => p.key === currentType);
+if (currentIndex !== -1) {
+  profileRow.set_selected(currentIndex);
+}
 ```
+
 ```js
 // prefs.js:309-315
-    const currentIconStyle = settings.get_string('icon-style');
-    const currentIconIndex = iconOptions.findIndex(
-      (o) => o.key === currentIconStyle
-    );
-    if (currentIconIndex !== -1) {
-      iconRow.set_selected(currentIconIndex);
-    }
+const currentIconStyle = settings.get_string('icon-style');
+const currentIconIndex = iconOptions.findIndex(
+  (o) => o.key === currentIconStyle
+);
+if (currentIconIndex !== -1) {
+  iconRow.set_selected(currentIconIndex);
+}
 ```
+
 - **Mechanism & Impact:**
   1. The XML schema enforces neither `<choices>` on `noise-type`/`icon-style` nor `<range min="0.0" max="1.0"/>` on `volume`, shifting the entire validation burden onto runtime JS.
   2. In `prefs.js:159-170` and `prefs.js:309-322`, `profileRow` and `iconRow` read `GSettings` only once on window open and never connect `settings.connect('changed::noise-type', ...)` or `settings.connect('changed::icon-style', ...)`. Switching profiles in the Quick Settings menu while Preferences is open leaves Preferences displaying stale selections. Furthermore, if `currentIndex === -1`, `Adw.ComboRow` visually displays item `0` (`white-noise` / `medium-sharp`) as selected while `GSettings` retains the invalid string, preventing the user from selecting item `0` (`notify::selected` will not fire when clicking an already-selected index `0`).
 - **Remediation:** Add `<choices>` and `<range min="0.0" max="1.0"/>` to the schema XML, reset invalid keys to default when `currentIndex === -1`, and connect `settings.connect('changed::...', ...)` tied to widget lifecycle:
+
 ```diff
 --- a/schemas/org.gnome.shell.extensions.com.github.kyleabaker.gnome-generative-noise.gschema.xml
 +++ b/schemas/org.gnome.shell.extensions.com.github.kyleabaker.gnome-generative-noise.gschema.xml
@@ -1174,28 +1243,32 @@ DIST_FILES := assets icons schemas src extension.js LICENSE metadata.json prefs.
 ---
 
 #### `[MEDIUM-11]` CI/CD Supply-Chain Weaknesses: Unpinned Action Tags, Unlocked `npm install` in Release Workflow, Missing `ci.yaml` Token Scope, and In-Place Source Formatting During Build
+
 - **Location:** `.github/workflows/ci.yaml:1-41`, `.github/workflows/release.yaml:8-58`, `tools/Makefile:71-79`, `tools/Makefile:93`
 - **Verbatim Evidence:**
+
 ```yaml
 # .github/workflows/ci.yaml:13-35 (and duplicated in .github/workflows/release.yaml:15-37)
-      - name: Checkout Code
-        uses: actions/checkout@v7
+- name: Checkout Code
+  uses: actions/checkout@v7
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
+- name: Setup Node.js
+  uses: actions/setup-node@v7
 ...
-      - name: Install NPM Dependencies
-        run: npm install
+- name: Install NPM Dependencies
+  run: npm install
 ...
-      - name: Build Extension
-        run: make -f tools/Makefile
+- name: Build Extension
+  run: make -f tools/Makefile
 ```
+
 ```yaml
 # .github/workflows/release.yaml:46-48
-      - name: Create GitHub Release
-        id: create_release
-        uses: softprops/action-gh-release@v3
+- name: Create GitHub Release
+  id: create_release
+  uses: softprops/action-gh-release@v3
 ```
+
 ```makefile
 # tools/Makefile:71-79
 format: check
@@ -1206,6 +1279,7 @@ lint: format
 	@$(call log_info, "Running lint...")
 	$(NPM) run lint
 ```
+
 - **Mechanism & Impact:**
   1. Both workflows reference mutable major tags (`@v7`, `@v3`) rather than full 40-char commit SHAs (note also that `actions/checkout@v7`, `actions/setup-node@v7`, and `actions/upload-artifact@v7` should be verified against upstream GitHub Actions release tags `[UNVERIFIED API CHANGE — CONFIRM AGAINST TARGET SHELL VERSION]`). Third-party `softprops/action-gh-release@v3` runs with `permissions: contents: write`.
   2. `.github/workflows/ci.yaml` omits a top-level `permissions:` block (`contents: read`).
@@ -1219,8 +1293,10 @@ lint: format
 ### LOW
 
 #### `[LOW-01]` Prototype-Bearing Object Lookups and Missing Defense-in-Depth Validation in `_resolveIcon()`
+
 - **Location:** `extension.js:23-31`, `extension.js:162`, `extension.js:169`, `extension.js:243-245`, `extension.js:442-456`
 - **Verbatim Evidence:**
+
 ```js
   _resolveIcon(styleKey) {
     const filename =
@@ -1229,50 +1305,59 @@ lint: format
       `icons/scalable/status/${filename}`
     );
 ```
+
 - **Mechanism & Impact:** `ICON_MAP` (`extension.js:23`), `this._menuItems` (`extension.js:162`), and `this._profileLabels` (`extension.js:169`) are standard `{}` objects inheriting `Object.prototype` properties (`toString`, `constructor`, `valueOf`). Unlike `_startAudioStream()` (`extension.js:498`), `_resolveIcon(styleKey)` does not check `VALID_ICON_STYLES.has(styleKey)` or `Object.hasOwn(ICON_MAP, styleKey)` before indexing `ICON_MAP[styleKey]`.
 - **Remediation:** Convert `ICON_MAP`, `this._menuItems`, and `this._profileLabels` to `Map` instances (matching `NOISE_SHORT_NAMES` at `extension.js:110`) and enforce `ICON_MAP.get(styleKey) ?? ICON_MAP.get('medium-sharp')`.
 
 ---
 
 #### `[LOW-02]` `!Number.isNaN()` Admits `±Infinity` Volume Values and `_startAudioStream()` Lacks Pre-Spawn Volume Guard
+
 - **Location:** `extension.js:373-377`, `extension.js:412-415`, `extension.js:509-518`
 - **Verbatim Evidence:**
+
 ```js
 // extension.js:373-377
-    const rawVolume = this._settings.get_double('volume');
-    this._currentVolume =
-      typeof rawVolume === 'number' && !Number.isNaN(rawVolume)
-        ? Math.max(0.0, Math.min(1.0, rawVolume))
-        : 0.7;
+const rawVolume = this._settings.get_double('volume');
+this._currentVolume =
+  typeof rawVolume === 'number' && !Number.isNaN(rawVolume)
+    ? Math.max(0.0, Math.min(1.0, rawVolume))
+    : 0.7;
 ```
+
 ```js
 // extension.js:412-414
           const newVol = settings.get_double('volume');
           if (typeof newVol === 'number' && !Number.isNaN(newVol)) {
             this._currentVolume = Math.max(0.0, Math.min(1.0, newVol));
 ```
+
 ```js
 // extension.js:515
         `volume=${this._currentVolume.toFixed(4)}`,
 ```
+
 - **Mechanism & Impact:** `!Number.isNaN(Infinity)` is `true`, clamping `+Infinity` to `1.0` (100% digital full-scale output) rather than rejecting non-finite numbers to default `0.7`. Furthermore, `_startAudioStream()` re-validates `this._currentNoiseType` (`extension.js:498`) for defense-in-depth but omits a matching `Number.isFinite(this._currentVolume)` check before `this._currentVolume.toFixed(4)` (`extension.js:515`).
 - **Remediation:** Replace `typeof x === 'number' && !Number.isNaN(x)` with `Number.isFinite(x)` at `extension.js:375` and `extension.js:413`, and validate `Number.isFinite(this._currentVolume)` inside `_startAudioStream()`.
 
 ---
 
 #### `[LOW-03]` Unlocalized UI Strings in `extension.js` Despite Declared `gettext-domain` and Manual Unicode Checkmarks Breaking Column Alignment & a11y
+
 - **Location:** `extension.js:45-96`, `extension.js:129`, `extension.js:148-152`, `extension.js:226`, `extension.js:246-252`, `extension.js:338-341`, `extension.js:549-552`, `metadata.json:7`
 - **Verbatim Evidence:**
+
 ```js
 // extension.js:246-252
-          if (type === noiseType) {
-            item.label.text = `✓  ${baseName}`;
-            item.add_style_class_name('active-profile');
-          } else {
-            item.label.text = baseName;
-            item.remove_style_class_name('active-profile');
-          }
+if (type === noiseType) {
+  item.label.text = `✓  ${baseName}`;
+  item.add_style_class_name('active-profile');
+} else {
+  item.label.text = baseName;
+  item.remove_style_class_name('active-profile');
+}
 ```
+
 - **Mechanism & Impact:**
   1. `metadata.json:7` declares `"gettext-domain": "gnome-generative-noise"` and `prefs.js:15` uses `gettext as _`, but `extension.js` never imports `gettext as _` from `resource:///org/gnome/shell/extensions/extension.js`, leaving all Quick Settings strings untranslatable. Note also that `NOISE_PROFILES` (`extension.js:45-96`) is defined at module evaluation scope where `_()` cannot be called in GNOME Shell 45+; display labels must be translated inside `enable()` / widget construction.
   2. Prepending `` `✓  ${baseName}` `` onto `item.label.text` shifts the active menu item's text horizontally (visible in `assets/screenshot-02.png`) and causes Orca to announce `"check mark"` as literal text instead of using `PopupMenu.PopupBaseMenuItem`'s native `setOrnament(PopupMenu.Ornament.CHECK)` (`ATK_STATE_CHECKED`).
@@ -1281,20 +1366,25 @@ lint: format
 ---
 
 #### `[LOW-04]` Missing Defensive Null Check on `Main.panel.statusArea.quickSettings`
+
 - **Location:** `extension.js:382-383`
 - **Verbatim Evidence:**
+
 ```js
-    this._indicator = new GenerativeNoiseIndicator(this);
-    Main.panel.statusArea.quickSettings.addExternalIndicator(this._indicator);
+this._indicator = new GenerativeNoiseIndicator(this);
+Main.panel.statusArea.quickSettings.addExternalIndicator(this._indicator);
 ```
+
 - **Mechanism & Impact:** Violates `AGENTS.md` §1 ("Strict Null/Undefined Hygiene: Always validate object existence ... defensively before runtime property access"). In modified shell sessions or when panel-replacement extensions alter `Main.panel.statusArea.quickSettings`, line `383` throws an unhandled `TypeError` after `this._indicator` and `this._settings` were already instantiated.
 - **Remediation:** Guard `Main.panel?.statusArea?.quickSettings?.addExternalIndicator?.(this._indicator)`.
 
 ---
 
 #### `[LOW-05]` Dead Legacy CSS Rules, Un-Namespaced CSS Class Selector, and Inconsistent Fallback Icons Across Processes
+
 - **Location:** `stylesheet.css:5-47`, `extension.js:248`, `extension.js:251`, `extension.js:455`, `prefs.js:255`
 - **Verbatim Evidence:**
+
 ```css
 /* stylesheet.css:5-47 */
 .split-button-container { ... }
@@ -1307,29 +1397,35 @@ lint: format
   font-weight: bold;
 }
 ```
+
 ```js
 // extension.js:455
-    return Gio.icon_new_for_string('audio-volume-high-symbolic');
+return Gio.icon_new_for_string('audio-volume-high-symbolic');
 ```
+
 ```js
 // prefs.js:255
-      const gicon = iconFile?.query_exists(null)
-        ? new Gio.FileIcon({ file: iconFile })
-        : Gio.icon_new_for_string('weather-showers-symbolic');
+const gicon = iconFile?.query_exists(null)
+  ? new Gio.FileIcon({ file: iconFile })
+  : Gio.icon_new_for_string('weather-showers-symbolic');
 ```
+
 - **Mechanism & Impact:** Lines `5-42` of `stylesheet.css` define four `.split-button-*` selectors referenced nowhere in the codebase, while `.active-profile` (`stylesheet.css:45`, `extension.js:248, 251`) uses a generic un-namespaced class name inside GNOME Shell's shared global `St.ThemeContext` stylesheet scope. Additionally, missing custom icon assets fall back to `'audio-volume-high-symbolic'` in `extension.js:455` but `'weather-showers-symbolic'` in `prefs.js:255`.
 - **Remediation:** Remove lines `5-42` from `stylesheet.css`, prefix the active class as `.generative-noise-active-profile`, and standardize fallback icon names via a shared helper constant (`'audio-volume-high-symbolic'`).
 
 ---
 
 #### `[LOW-06]` Shell Tooling, `eslint.config.js`, `.gitignore`, `package.json`, and `README.md` Hygiene Defects
+
 - **Location:** `tools/setup-dev-symlink:1-5`, `tools/update:1-19`, `eslint.config.js:6-33`, `package.json:2, 4, 18, 32-34`, `.gitignore:3`, `README.md:117-121`
 - **Verbatim Evidence:**
+
 ```bash
 # tools/setup-dev-symlink:4-5
 mkdir -p ~/.local/share/gnome-shell/extensions
 ln -s "$PWD" ~/.local/share/gnome-shell/extensions/gnome-generative-noise@kyleabaker.github.com
 ```
+
 ```json
 // package.json:2, 32-34
   "name": "GNOME Generative Noise",
@@ -1338,16 +1434,19 @@ ln -s "$PWD" ~/.local/share/gnome-shell/extensions/gnome-generative-noise@kyleab
     "npm-check-updates": "^23.1.1"
   }
 ```
+
 ```js
 // eslint.config.js:6-8 (missing ignores: ['dist/**'])
 export default defineConfig([
   {
     files: ['**/*.js'],
 ```
+
 ```gitignore
 # .gitignore:3
 package-lock.json
 ```
+
 - **Mechanism & Impact:**
   1. `tools/setup-dev-symlink:1-5` omits `set -euo pipefail`, uses `"$PWD"` (symlinks the wrong folder if invoked from `tools/`), and omits `ln -sfnT` (creates a nested symlink inside the target if the directory already exists).
   2. `tools/update:1-19` omits `set -euo pipefail`, calls redundant `npm update` + `npm upgrade`, and runs `ncu -u` across major versions unguarded.
@@ -1360,17 +1459,20 @@ package-lock.json
 ---
 
 #### `[LOW-07]` GObject-to-Closure Self-Capture Cycles in `prefs.js` and Conditional Reference Nulling in `disable()`
+
 - **Location:** `prefs.js:165-170`, `prefs.js:317-322`, `extension.js:663-667`, `extension.js:676-684`
 - **Verbatim Evidence:**
+
 ```js
 // prefs.js:165-170 (identical self-capture on iconRow at prefs.js:317-322)
-    profileRow.connect('notify::selected', () => {
-      const selectedItem = profileRow.get_selected_item();
-      if (selectedItem) {
-        settings.set_string('noise-type', selectedItem.key);
-      }
-    });
+profileRow.connect('notify::selected', () => {
+  const selectedItem = profileRow.get_selected_item();
+  if (selectedItem) {
+    settings.set_string('noise-type', selectedItem.key);
+  }
+});
 ```
+
 ```js
 // extension.js:663-667, 676-684
     if (this._settings && this._settingsChangedId) {
@@ -1389,6 +1491,7 @@ package-lock.json
       this._loginProxy = null;
     }
 ```
+
 - **Mechanism & Impact:**
   1. In `prefs.js:165-170` and `prefs.js:317-322`, arrow closures connected on `profileRow` and `iconRow` lexically capture `profileRow`/`iconRow` (`GObject -> GClosure -> JS lexical scope -> GObject`), creating cross-heap GJS toggle-reference cycles instead of reading the signal emitter argument `(row) => row.get_selected_item()`.
   2. In `extension.js:663-684`, `this._settings = null` and `this._loginProxy = null` are nested inside truthiness checks on `_settingsChangedId` and `_prepareForSleepId`; if initialization throws between object creation and `.connect()`, `disable()` leaves stale GObject references alive on the extension instance.
@@ -1400,19 +1503,19 @@ package-lock.json
 
 ### 5.1 Lifecycle & Resource Cleanup Matrix (`enable()` / `disable()`)
 
-| Resource / Hook | Acquired At | Cleaned Up At | Audit Status |
-| :--- | :--- | :--- | :--- |
-| `this._settings` (`Gio.Settings`) | `extension.js:345-347` | `extension.js:663-667` (`disconnect` + `= null`) | **Pass** |
-| `this._settingsChangedId` | `extension.js:391` | `extension.js:663-665` | **Pass** |
-| `this._indicator` (`GenerativeNoiseIndicator`) | `extension.js:382-383` | `extension.js:658-661` (`destroy()` + `= null`) | **Pass** (`destroy()` also destroys `this.quickSettingsItems` at `extension.js:319`) |
-| `GenerativeNoiseToggle` `'clicked'` signal | `extension.js:143-145` | *Not disconnected* | **Fail (`[MEDIUM-07]`)** — Use `connectObject(..., this)` |
-| `PopupMenuItem` `'activate'` signals (x10) | `extension.js:176-178` | *Not disconnected* | **Fail (`[MEDIUM-07]`)** — Use `connectObject(..., this)` |
-| `this.menu._headerIcon` `'button-release-event'` | `extension.js:194-200` | `extension.js:208-217, 261` | **Partial Fail (`[MEDIUM-06]`)** — Private property access; inverted disconnect order in `updateIcon()` (`extension.js:226-228`) |
-| `this._subprocess` (`Gio.Subprocess`) | `extension.js:520` | `extension.js:581-592, 656` | **Fail (`[HIGH-04]`)** — Orphaned on post-spawn error (`extension.js:547-555`) or hung audio sink |
-| `activeSubprocess.wait_async(null, ...)` | `extension.js:533` | *Uncancelled (`null` cancellable)* | **Fail (`[HIGH-03]`, `[MEDIUM-07]`)** — Pass tracked `Gio.Cancellable` |
-| `this._proxyCreationCancellable` | `extension.js:603` | `extension.js:671-674` | **Partial Fail (`[HIGH-02]`)** — Callback checks `!this._settings` instead of `cancellable.is_cancelled()` |
-| `this._loginProxy` & `this._prepareForSleepId` | `extension.js:619-620` | `extension.js:676-684` | **Fail (`[HIGH-02]`)** — Overwritten without disconnect during rapid `disable()`/`enable()` race |
-| Prototype Monkey-Patches / Keybindings / FileMonitors | *None* | *None* | **Pass** — Zero monkey-patching of GNOME Shell prototypes |
+| Resource / Hook                                       | Acquired At            | Cleaned Up At                                    | Audit Status                                                                                                                     |
+| :---------------------------------------------------- | :--------------------- | :----------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------- |
+| `this._settings` (`Gio.Settings`)                     | `extension.js:345-347` | `extension.js:663-667` (`disconnect` + `= null`) | **Pass**                                                                                                                         |
+| `this._settingsChangedId`                             | `extension.js:391`     | `extension.js:663-665`                           | **Pass**                                                                                                                         |
+| `this._indicator` (`GenerativeNoiseIndicator`)        | `extension.js:382-383` | `extension.js:658-661` (`destroy()` + `= null`)  | **Pass** (`destroy()` also destroys `this.quickSettingsItems` at `extension.js:319`)                                             |
+| `GenerativeNoiseToggle` `'clicked'` signal            | `extension.js:143-145` | _Not disconnected_                               | **Fail (`[MEDIUM-07]`)** — Use `connectObject(..., this)`                                                                        |
+| `PopupMenuItem` `'activate'` signals (x10)            | `extension.js:176-178` | _Not disconnected_                               | **Fail (`[MEDIUM-07]`)** — Use `connectObject(..., this)`                                                                        |
+| `this.menu._headerIcon` `'button-release-event'`      | `extension.js:194-200` | `extension.js:208-217, 261`                      | **Partial Fail (`[MEDIUM-06]`)** — Private property access; inverted disconnect order in `updateIcon()` (`extension.js:226-228`) |
+| `this._subprocess` (`Gio.Subprocess`)                 | `extension.js:520`     | `extension.js:581-592, 656`                      | **Fail (`[HIGH-04]`)** — Orphaned on post-spawn error (`extension.js:547-555`) or hung audio sink                                |
+| `activeSubprocess.wait_async(null, ...)`              | `extension.js:533`     | _Uncancelled (`null` cancellable)_               | **Fail (`[HIGH-03]`, `[MEDIUM-07]`)** — Pass tracked `Gio.Cancellable`                                                           |
+| `this._proxyCreationCancellable`                      | `extension.js:603`     | `extension.js:671-674`                           | **Partial Fail (`[HIGH-02]`)** — Callback checks `!this._settings` instead of `cancellable.is_cancelled()`                       |
+| `this._loginProxy` & `this._prepareForSleepId`        | `extension.js:619-620` | `extension.js:676-684`                           | **Fail (`[HIGH-02]`)** — Overwritten without disconnect during rapid `disable()`/`enable()` race                                 |
+| Prototype Monkey-Patches / Keybindings / FileMonitors | _None_                 | _None_                                           | **Pass** — Zero monkey-patching of GNOME Shell prototypes                                                                        |
 
 ### 5.2 Process Isolation (`extension.js` vs `prefs.js`)
 
@@ -1516,7 +1619,7 @@ Per `AGENTS.md:10`, every class, method, and private helper must document parame
   - `AGENTS.md:25`: Prescribes `accessibility_label` on `St.Button` and `PanelMenu.Button`, whereas St/Clutter widgets use `accessible_name` (`accessibleName`) and the extension uses `QuickSettings.QuickMenuToggle` / `QuickSettings.SystemIndicator`.
   - `AGENTS.md:33`: Prescribes tracking background processes by PID and running `kill -15`, contradicting `extension.js:577-584` which uses `Gio.Subprocess.send_signal(15)` without PID tracking.
 - **Broken Markdown Code Fences in `ARCHITECTURE.md`:**
-  - `ARCHITECTURE.md:21-30` and `ARCHITECTURE.md:41-43` use single backticks (`` `text `` and `` `bash ``) instead of triple-backtick fenced blocks (```` ```text ```` and ```` ```bash ````), breaking Markdown rendering.
+  - `ARCHITECTURE.md:21-30` and `ARCHITECTURE.md:41-43` use single backticks (`` `text `` and `` `bash ``) instead of triple-backtick fenced blocks (` ```text ` and ` ```bash `), breaking Markdown rendering.
 - **Incomplete Install & Dependency Instructions in `README.md`:**
   - `README.md:58`: Lists `sudo apt install gstreamer1.0-tools gstreamer1.0-plugins-good`, omitting **`gstreamer1.0-plugins-base`** (which provides both `audiotestsrc` and `volume`!) and omitting Fedora/Arch runtime package commands (which are provided only for build tools at `README.md:137-139`).
   - `README.md:71-76` ("Manual Installation"): Omits `icons/` from the list of required files to copy, causing manual installations to fail every custom icon lookup.
@@ -1525,6 +1628,7 @@ Per `AGENTS.md:10`, every class, method, and private helper must document parame
 ### 7.4 Ready-to-Paste Documentation & JSDoc Snippets
 
 #### Updated `AGENTS.md` (§2–§4 Excerpt)
+
 ```markdown
 ## 2. Security & Fuzzing Guidelines
 
@@ -1544,6 +1648,7 @@ Per `AGENTS.md:10`, every class, method, and private helper must document parame
 ```
 
 #### Updated JSDoc for `updateIcon`, `_onProcessExited`, and `prefs.js` Data Models
+
 ```js
 /**
  * Updates icon instances across both the top panel indicator and quick toggle.
@@ -1575,6 +1680,7 @@ _onProcessExited(exitDescription) { ... }
 ## 8. Prioritized Remediation Roadmap
 
 ### Phase 1: Immediate Blockers (Fix Before Release / EGO Submission)
+
 1. **Fix EGO Packaging & Missing Stylesheet (`[MEDIUM-01]`):** Migrate `tools/Makefile` (`tools/Makefile:30, 93-109`) to `gnome-extensions pack` so `stylesheet.css` is bundled and `assets/` (296 KB), `README.md`, and `schemas/gschemas.compiled` are excluded.
 2. **Fix `metadata.json` EGO Blockers (`[MEDIUM-02]`):** Rename `"GNOME Generative Noise"` to `"Generative Noise"` (`metadata.json:3`), confirm or remove `"51"` from `"shell-version"` (`metadata.json:5`), and migrate `"version": 1` to `"version-name": "1.0.0"`.
 3. **Fix Broken Volume Row UI & Accessibility (`[MEDIUM-03]`):** Replace `volumeRow.set_child(volumeScale)` with `volumeRow.add_suffix(volumeScale)` and `volumeRow.set_activatable_widget(volumeScale)` (`prefs.js:198`).
@@ -1583,13 +1689,15 @@ _onProcessExited(exitDescription) { ... }
 6. **Close Async `login1` D-Bus Race (`[HIGH-02]`):** Validate per-call `cancellable.is_cancelled()` in `_setupPowerManagerListener()` (`extension.js:617`) and ignore `Gio.IOErrorEnum.CANCELLED`.
 
 ### Phase 2: Hardening & Stability (Next Milestone)
+
 1. **Harden GSettings Schema & Bidirectional Preferences Sync (`[MEDIUM-10]`, `[LOW-02]`):** Add `<choices>` and `<range min="0.0" max="1.0"/>` to `schemas/...gschema.xml:7-28`, replace `!Number.isNaN()` with `Number.isFinite()`, and synchronize `prefs.js` `Adw.ComboRow` widgets on external `changed::*` signals.
 2. **Eliminate Synchronous Main-Thread I/O (`[MEDIUM-05]`):** Remove `GLib.find_program_in_path` / `Main.notifyError` from `enable()` (`extension.js:337-343`) and remove synchronous `iconFile?.query_exists(null)` (`extension.js:449`).
 3. **Harden Binary Execution & D-Bus Signal Unpacking (`[MEDIUM-08]`, `[MEDIUM-09]`):** Pin trusted system paths for `gst-launch-1.0`, pass `DO_NOT_LOAD_PROPERTIES | DO_NOT_AUTO_START` to `Gio.DBusProxy.new_for_bus`, and verify `parameters?.is_of_type(new GLib.VariantType('(b)'))` (`extension.js:624-626`).
-4. **Fix Signal Lifecycle, Header Icon Teardown & Sleep State Machine (`[MEDIUM-04]`, `[MEDIUM-06]`, `[MEDIUM-07]`, `[LOW-04]`):** Disconnect `_headerIcon` *before* `setHeader()` (`extension.js:226-228`), filter primary mouse button, switch toggle/menu `.connect()` calls to `connectObject(..., this)` with null guards, centralize `_syncIndicator()`, and guard `Main.panel?.statusArea?.quickSettings`.
+4. **Fix Signal Lifecycle, Header Icon Teardown & Sleep State Machine (`[MEDIUM-04]`, `[MEDIUM-06]`, `[MEDIUM-07]`, `[LOW-04]`):** Disconnect `_headerIcon` _before_ `setHeader()` (`extension.js:226-228`), filter primary mouse button, switch toggle/menu `.connect()` calls to `connectObject(..., this)` with null guards, centralize `_syncIndicator()`, and guard `Main.panel?.statusArea?.quickSettings`.
 5. **Lock Down CI/CD Supply Chain (`[MEDIUM-11]`):** Pin GitHub Actions to commit SHAs, add `permissions: contents: read` to `ci.yaml`, switch `npm install` to `npm ci`, and separate `prettier --write` from `make build`.
 
 ### Phase 3: Refactoring, DRY & Documentation (Ongoing Hygiene)
+
 1. **Extract Shared `core/config.js` & Add CI Fuzz/Property Suite (Sections 3.2 & 6.2):** Deduplicate profile/icon tables across `extension.js` and `prefs.js`, replace plain-object maps with `Map` (`[LOW-01]`), and run `gjs -m tests/fuzz-config.js` in `.github/workflows/ci.yaml`.
 2. **Complete Localization & Native Menu Ornaments (`[LOW-03]`, `[LOW-05]`):** Wire `gettext` (`_()`) in `extension.js`, switch manual `✓` string prefixes to `PopupMenu.Ornament.CHECK`, and prune dead `.split-button-*` CSS from `stylesheet.css:5-42`.
 3. **Update Documentation, Lifecycle Nulling & Developer Scripts (`[LOW-06]`, `[LOW-07]`, Section 7):** Update stale `AGENTS.md` rules, fix single-backtick code blocks in `ARCHITECTURE.md:21-30, 41-43`, add `gstreamer1.0-plugins-base` and `icons/` to `README.md`, eliminate `prefs.js` closure self-captures and conditional `disable()` nulling, and harden `tools/setup-dev-symlink`, `tools/update`, `eslint.config.js`, `package.json`, and `.gitignore`.
