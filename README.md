@@ -1,4 +1,4 @@
-# GNOME Generative Noise for GNOME Shell
+# Generative Noise for GNOME Shell
 
 [![Build and Release Extension](https://github.com/kyleabaker/gnome-generative-noise/actions/workflows/release.yaml/badge.svg)](https://github.com/kyleabaker/gnome-generative-noise/actions)
 ![CI Status](https://github.com/kyleabaker/gnome-generative-noise/actions/workflows/ci.yaml/badge.svg)

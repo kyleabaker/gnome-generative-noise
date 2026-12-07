@@ -1,6 +1,6 @@
 {
   "name": "gnome-generative-noise",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Procedural ambient noise generator extension for GNOME Shell using GStreamer math synthesis.",
   "main": "extension.js",
