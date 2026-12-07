@@ -1,5 +1,5 @@
 /**
- * @file core/config.js
+ * @file src/core/config.js
  * @brief Shared pure configuration tables, constants, and sanitization helpers.
  * @description Shell- and GTK-independent ESM module shared across extension.js,
  *              prefs.js, and standalone GJS test suites. Contains canonical noise

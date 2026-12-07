@@ -26,7 +26,8 @@ import {
   resolveIconGIcon,
   buildGstArgv,
   parsePrepareForSleepVariant,
-} from '../core/config.js';
+} from '../src/core/config.js';
+import { AudioStreamManager } from '../src/audio/streamManager.js';
 import {
   DEFAULT_SETTINGS,
   ENABLE_LOGGING_KEY,
@@ -36,6 +37,7 @@ import {
   SETTING_RANGES,
   createSettingsData,
 } from '../src/settings/data.js';
+import { PowerMonitor } from '../src/system/powerMonitor.js';
 import { logger } from '../src/utils/logger.js';
 
 // Subprocess probe entrypoint used below to verify read-only GJS console output
@@ -293,7 +295,7 @@ function runAllTests() {
   assert(
     NOISE_TYPE_OPTIONS.length === NOISE_PROFILES.length &&
       ICON_STYLE_OPTIONS.length === ICON_OPTIONS.length,
-    'Settings option lists must mirror core/config.js catalogs'
+    'Settings option lists must mirror src/core/config.js catalogs'
   );
   assert(
     DEFAULT_SETTINGS.NOISE_TYPE === DEFAULT_NOISE_TYPE &&
@@ -489,6 +491,70 @@ function runAllTests() {
       );
     }
   }
+
+  // 7. AudioStreamManager lifecycle & validation invariants (src/audio/streamManager.js)
+  const missingErrors = [];
+  const missingStates = [];
+  const missingBinaryManager = new AudioStreamManager({
+    isLoggingEnabled: () => false,
+    trustedGstPaths: [],
+    onError: (kind, err) => missingErrors.push({ kind, err }),
+    onStateChanged: (playing) => missingStates.push(playing),
+  });
+  assert(
+    missingBinaryManager.isPlaying === false,
+    'AudioStreamManager must start in stopped state'
+  );
+  assert(
+    missingBinaryManager.start('white-noise', 0.5) === false,
+    'AudioStreamManager.start must return false when gst binary is missing'
+  );
+  assert(
+    missingErrors.length === 1 &&
+      missingErrors[0].kind === 'missing-binary' &&
+      missingErrors[0].err === null,
+    'AudioStreamManager must report missing-binary error kind'
+  );
+  assert(
+    missingStates.length === 1 && missingStates[0] === false,
+    'AudioStreamManager must notify stopped state after missing-binary failure'
+  );
+  missingBinaryManager.destroy();
+  missingBinaryManager.destroy();
+  assert(
+    missingBinaryManager.start('white-noise', 0.5) === false &&
+      missingErrors.length === 1,
+    'AudioStreamManager.start must be a silent no-op after destroy()'
+  );
+
+  const invalidErrors = [];
+  const invalidNoiseManager = new AudioStreamManager({
+    isLoggingEnabled: () => false,
+    trustedGstPaths: [gjsBinary],
+    onError: (kind, err) => invalidErrors.push({ kind, err }),
+  });
+  assert(
+    invalidNoiseManager.start('__proto__', 0.5) === false &&
+      invalidNoiseManager.isPlaying === false,
+    'AudioStreamManager must reject non-whitelisted noise types before spawn'
+  );
+  assert(
+    invalidErrors.length === 1 &&
+      invalidErrors[0].kind === 'spawn-failed' &&
+      invalidErrors[0].err instanceof Error,
+    'AudioStreamManager must report spawn-failed error for invalid noise type'
+  );
+  invalidNoiseManager.destroy();
+
+  // 8. PowerMonitor safe teardown invariants (src/system/powerMonitor.js)
+  const powerMonitor = new PowerMonitor({
+    isLoggingEnabled: () => false,
+    onSleep: () => {},
+    onWake: () => {},
+  });
+  powerMonitor.destroy();
+  powerMonitor.destroy();
+  powerMonitor.start();
 
   console.log('[PASS] All defensive property and boundary invariants held.');
 }

@@ -30,7 +30,7 @@ import {
   MAX_VOLUME,
   MIN_VOLUME,
   NOISE_PROFILES,
-} from '../../core/config.js';
+} from '../core/config.js';
 
 /**
  * Canonical GSettings key names for the extension schema.

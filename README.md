@@ -89,8 +89,11 @@ Before installing the extension, ensure the required GStreamer runtime packages 
    - `extension.js`
    - `prefs.js`
    - `stylesheet.css`
-   - `core/config.js`
+   - `src/audio/streamManager.js`
+   - `src/core/config.js`
    - `src/settings/data.js`
+   - `src/system/powerMonitor.js`
+   - `src/ui/indicator.js`
    - `src/utils/logger.js`
    - `icons/`
    - `schemas/org.gnome.shell.extensions.com.github.kyleabaker.gnome-generative-noise.gschema.xml`

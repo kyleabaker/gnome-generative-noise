@@ -105,7 +105,6 @@ zip: lint test schemas clean
 	mkdir -p "$(DIST_DIR)"
 	$(GNOME_EXTENSIONS) pack . \
 		--force \
-		--extra-source=core \
 		--extra-source=src \
 		--extra-source=icons \
 		--extra-source=LICENSE \

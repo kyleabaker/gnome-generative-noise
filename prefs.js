@@ -18,7 +18,7 @@ import {
   ICON_OPTIONS,
   NOISE_PROFILES,
   resolveIconGIcon,
-} from './core/config.js';
+} from './src/core/config.js';
 import {
   ENABLE_LOGGING_KEY,
   SETTING_KEYS,
