@@ -196,10 +196,7 @@ export class AudioStreamManager {
           if (this._waitCancellable === waitCancellable) {
             this._waitCancellable = null;
           }
-          const exitDesc = proc.get_if_exited()
-            ? `code ${proc.get_exit_status()}`
-            : `signal ${proc.get_if_signaled() ? proc.get_term_sig() : 'unknown'}`;
-          this._onProcessExited(exitDesc);
+          this._onProcessExited(this._formatExitDescription(proc));
         }
       });
 
@@ -210,6 +207,23 @@ export class AudioStreamManager {
       this.stop(true, true);
       return false;
     }
+  }
+
+  /**
+   * Formats a terminated subprocess's exit code or signal into a safe log label.
+   *
+   * @param {Gio.Subprocess} proc - Reaped subprocess handle.
+   * @returns {string} Human-readable exit code or termination signal summary.
+   * @private
+   */
+  _formatExitDescription(proc) {
+    if (proc.get_if_exited()) {
+      return `code ${proc.get_exit_status()}`;
+    }
+    if (proc.get_if_signaled()) {
+      return `signal ${proc.get_term_sig()}`;
+    }
+    return 'signal unknown';
   }
 
   /**
