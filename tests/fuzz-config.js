@@ -59,44 +59,57 @@ if (GLib.getenv('GNOME_GENERATIVE_NOISE_LOGGER_PROBE') === '1') {
 }
 
 /**
- * Executes all property, boundary, settings-data, and logger invariants.
+ * Asserts that a test invariant holds, throwing an Error on failure.
+ *
+ * @param {boolean} condition - Expression expected to evaluate truthy.
+ * @param {string} message - Diagnostic message emitted when the invariant fails.
  * @returns {void}
  */
-function runAllTests() {
-  /**
-   * Asserts that a test invariant holds, throwing an Error on failure.
-   * @param {boolean} condition - Expression expected to evaluate truthy.
-   * @param {string} message - Diagnostic message emitted when the invariant fails.
-   * @returns {void}
-   */
-  function assert(condition, message) {
-    if (!condition) {
-      throw new Error(`[ASSERTION FAILED] ${message}`);
-    }
+function assert(condition, message) {
+  if (!condition) {
+    throw new Error(`[ASSERTION FAILED] ${message}`);
   }
+}
 
-  // 0. Canonical table consistency invariants
-  assert(
-    NOISE_PROFILES.length === VALID_NOISE_TYPES.size &&
-      NOISE_PROFILES.length === NOISE_SHORT_NAMES.size,
-    'NOISE_PROFILES, VALID_NOISE_TYPES, and NOISE_SHORT_NAMES must stay in sync'
-  );
-  assert(
-    ICON_OPTIONS.length === VALID_ICON_STYLES.size &&
-      ICON_OPTIONS.length === ICON_MAP.size,
-    'ICON_OPTIONS, VALID_ICON_STYLES, and ICON_MAP must stay in sync'
-  );
-  assert(
-    VALID_NOISE_TYPES.has(DEFAULT_NOISE_TYPE),
-    'DEFAULT_NOISE_TYPE must exist in VALID_NOISE_TYPES'
-  );
-  assert(
-    VALID_ICON_STYLES.has(DEFAULT_ICON_STYLE),
-    'DEFAULT_ICON_STYLE must exist in VALID_ICON_STYLES'
-  );
+/**
+ * Formats an arbitrary test value into a readable diagnostic string without
+ * falling back to `Object.prototype.toString()` (`[object Object]`).
+ *
+ * @param {unknown} value - Test corpus value to format.
+ * @returns {string} Human-readable representation for assertion messages.
+ */
+function formatTestValue(value) {
+  if (value === null) {
+    return 'null';
+  }
+  if (value === undefined) {
+    return 'undefined';
+  }
+  if (
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean' ||
+    typeof value === 'bigint'
+  ) {
+    return String(value);
+  }
+  if (typeof value === 'symbol') {
+    return value.toString();
+  }
+  try {
+    return JSON.stringify(value) ?? typeof value;
+  } catch {
+    return typeof value;
+  }
+}
 
-  // 1. Adversarial & boundary string corpus (non-weaponized QA vectors)
-  const STRING_CORPUS = [
+/**
+ * Builds the adversarial and boundary string corpus for QA fuzzing.
+ *
+ * @returns {Array<unknown>} Corpus of invalid strings and non-string values.
+ */
+function createStringCorpus() {
+  return [
     '',
     ' ',
     '\0',
@@ -119,8 +132,64 @@ function runAllTests() {
     12345,
     {},
   ];
+}
 
-  for (const candidate of STRING_CORPUS) {
+/**
+ * Resolves the `gjs` executable from a pinned list of trusted system paths.
+ *
+ * @returns {string} Absolute path to the `gjs` binary.
+ */
+function resolveTrustedGjsBinary() {
+  const trustedGjsPaths = [
+    '/usr/bin/gjs',
+    '/bin/gjs',
+    '/run/current-system/sw/bin/gjs',
+    '/usr/local/bin/gjs',
+  ];
+  const gjsBinary = trustedGjsPaths.find((candidate) =>
+    GLib.file_test(candidate, GLib.FileTest.IS_EXECUTABLE)
+  );
+  assert(
+    typeof gjsBinary === 'string',
+    'Expected gjs binary in a trusted system path for logger probe'
+  );
+  return gjsBinary;
+}
+
+/**
+ * Validates canonical catalog consistency invariants.
+ *
+ * @returns {void}
+ */
+function testCatalogConsistency() {
+  assert(
+    NOISE_PROFILES.length === VALID_NOISE_TYPES.size &&
+      NOISE_PROFILES.length === NOISE_SHORT_NAMES.size,
+    'NOISE_PROFILES, VALID_NOISE_TYPES, and NOISE_SHORT_NAMES must stay in sync'
+  );
+  assert(
+    ICON_OPTIONS.length === VALID_ICON_STYLES.size &&
+      ICON_OPTIONS.length === ICON_MAP.size,
+    'ICON_OPTIONS, VALID_ICON_STYLES, and ICON_MAP must stay in sync'
+  );
+  assert(
+    VALID_NOISE_TYPES.has(DEFAULT_NOISE_TYPE),
+    'DEFAULT_NOISE_TYPE must exist in VALID_NOISE_TYPES'
+  );
+  assert(
+    VALID_ICON_STYLES.has(DEFAULT_ICON_STYLE),
+    'DEFAULT_ICON_STYLE must exist in VALID_ICON_STYLES'
+  );
+}
+
+/**
+ * Validates string sanitization and valid-option round-trips.
+ *
+ * @param {ReadonlyArray<unknown>} stringCorpus - Adversarial input values.
+ * @returns {void}
+ */
+function testStringSanitization(stringCorpus) {
+  for (const candidate of stringCorpus) {
     const safeNoise = sanitizeNoiseType(candidate);
     assert(
       VALID_NOISE_TYPES.has(safeNoise) && safeNoise === DEFAULT_NOISE_TYPE,
@@ -149,7 +218,6 @@ function runAllTests() {
     );
   }
 
-  // Verify every valid noise type and icon style round-trips cleanly
   for (const profile of NOISE_PROFILES) {
     assert(
       sanitizeNoiseType(profile.type) === profile.type,
@@ -167,9 +235,15 @@ function runAllTests() {
       `Icon filename mismatch for ${option.key}`
     );
   }
+}
 
-  // 2. IEEE-754 floating-point boundary & PRNG property corpus for volume + argv
-  const FLOAT_CORPUS = [
+/**
+ * Validates IEEE-754 floating-point boundary handling and `buildGstArgv` invariants.
+ *
+ * @returns {void}
+ */
+function testVolumeAndArgvBoundaries() {
+  const floatCorpus = [
     0.0,
     -0.0,
     1.0,
@@ -195,7 +269,7 @@ function runAllTests() {
   let seed = 0x5f3759df;
   for (let i = 0; i < 1000; i++) {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    FLOAT_CORPUS.push((seed / 0xffffffff) * 4.0 - 2.0);
+    floatCorpus.push((seed / 0xffffffff) * 4.0 - 2.0);
   }
 
   assert(
@@ -215,14 +289,14 @@ function runAllTests() {
     'sanitizeVolume(NaN) must fall back to DEFAULT_VOLUME'
   );
 
-  for (const rawVol of FLOAT_CORPUS) {
+  for (const rawVol of floatCorpus) {
     const vol = sanitizeVolume(rawVol);
     assert(
       typeof vol === 'number' &&
         Number.isFinite(vol) &&
         vol >= 0.0 &&
         vol <= 1.0,
-      `sanitizeVolume failed bounds invariant for ${String(rawVol)} -> ${String(vol)}`
+      `sanitizeVolume failed bounds invariant for ${formatTestValue(rawVol)} -> ${String(vol)}`
     );
 
     const argv = buildGstArgv('/usr/bin/gst-launch-1.0', 'pink-noise', vol);
@@ -235,7 +309,6 @@ function runAllTests() {
     );
   }
 
-  // Verify buildGstArgv rejects invalid binary paths
   for (const badPath of ['', null, undefined, 42, {}]) {
     let threw = false;
     try {
@@ -245,11 +318,17 @@ function runAllTests() {
     }
     assert(
       threw,
-      `buildGstArgv must throw TypeError for invalid path: ${String(badPath)}`
+      `buildGstArgv must throw TypeError for invalid path: ${formatTestValue(badPath)}`
     );
   }
+}
 
-  // 3. Icon GIcon resolution invariants (no synchronous I/O)
+/**
+ * Validates non-blocking `Gio.Icon` resolution invariants.
+ *
+ * @returns {void}
+ */
+function testIconResolution() {
   const fallbackIcon = resolveIconGIcon(null, 'medium-sharp');
   assert(
     fallbackIcon instanceof Gio.ThemedIcon &&
@@ -264,9 +343,15 @@ function runAllTests() {
       resolvedFileIcon.get_file().get_basename().endsWith('-symbolic.svg'),
     'resolveIconGIcon with prototype key must resolve to safe default SVG FileIcon'
   );
+}
 
-  // 4. Malformed D-Bus GVariant corpus for PrepareForSleep
-  const VARIANT_CORPUS = [
+/**
+ * Validates malformed and valid D-Bus `PrepareForSleep` `GVariant` decoding.
+ *
+ * @returns {void}
+ */
+function testPrepareForSleepVariants() {
+  const variantCorpus = [
     { variant: null, expected: null },
     { variant: undefined, expected: null },
     { variant: {}, expected: null },
@@ -278,15 +363,22 @@ function runAllTests() {
     { variant: new GLib.Variant('(b)', [false]), expected: false },
   ];
 
-  for (const { variant, expected } of VARIANT_CORPUS) {
+  for (const { variant, expected } of variantCorpus) {
     const parsed = parsePrepareForSleepVariant(variant);
     assert(
       parsed === expected,
-      `Variant mismatch for ${variant?.get_type_string?.() ?? String(variant)}: got ${String(parsed)}`
+      `Variant mismatch for ${variant?.get_type_string?.() ?? formatTestValue(variant)}: got ${String(parsed)}`
     );
   }
+}
 
-  // 5. Settings data accessor invariants (src/settings/data.js)
+/**
+ * Validates settings data metadata and accessor sanitization invariants.
+ *
+ * @param {ReadonlyArray<unknown>} stringCorpus - Adversarial input values.
+ * @returns {void}
+ */
+function testSettingsDataAccessors(stringCorpus) {
   assert(
     ENABLE_LOGGING_KEY === 'enable-logging' &&
       SETTING_KEYS.ENABLE_LOGGING === ENABLE_LOGGING_KEY,
@@ -340,7 +432,7 @@ function runAllTests() {
   };
   const settingsData = createSettingsData(mockSettings);
 
-  for (const candidate of STRING_CORPUS) {
+  for (const candidate of stringCorpus) {
     settingsData.NOISE_TYPE.set(candidate);
     assert(
       settingsData.NOISE_TYPE.get() === DEFAULT_NOISE_TYPE,
@@ -380,7 +472,7 @@ function runAllTests() {
     settingsData.VOLUME.set(badVol);
     assert(
       settingsData.VOLUME.get() === DEFAULT_VOLUME,
-      `VOLUME.set must fall back to default for ${String(badVol)}`
+      `VOLUME.set must fall back to default for ${formatTestValue(badVol)}`
     );
   }
 
@@ -395,7 +487,7 @@ function runAllTests() {
   assert(settingsData.VOLUME.get() === 1, 'VOLUME.set must clamp above max');
   settingsData.VOLUME.set('0.42');
   assert(
-    settingsData.VOLUME.get() === 0.42,
+    Math.abs(settingsData.VOLUME.get() - 0.42) < Number.EPSILON,
     'VOLUME.set should accept finite numeric strings'
   );
 
@@ -409,22 +501,15 @@ function runAllTests() {
     settingsData.ENABLE_LOGGING.get() === false,
     'ENABLE_LOGGING.set must coerce falsy values to boolean false'
   );
+}
 
-  // 6. Conditional journal logger invariants (src/utils/logger.js)
-  const trustedGjsPaths = [
-    '/usr/bin/gjs',
-    '/bin/gjs',
-    '/run/current-system/sw/bin/gjs',
-    '/usr/local/bin/gjs',
-  ];
-  const gjsBinary = trustedGjsPaths.find((candidate) =>
-    GLib.file_test(candidate, GLib.FileTest.IS_EXECUTABLE)
-  );
-  assert(
-    typeof gjsBinary === 'string',
-    'Expected gjs binary in a trusted system path for logger probe'
-  );
-
+/**
+ * Validates conditional journal logger output and control-character sanitization.
+ *
+ * @param {string} gjsBinary - Trusted absolute path to `gjs`.
+ * @returns {void}
+ */
+function testLoggerInvariants(gjsBinary) {
   const scriptPath = Gio.File.new_for_uri(import.meta.url).get_path();
   const launcher = Gio.SubprocessLauncher.new(
     Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_MERGE
@@ -491,8 +576,15 @@ function runAllTests() {
       );
     }
   }
+}
 
-  // 7. AudioStreamManager lifecycle & validation invariants (src/audio/streamManager.js)
+/**
+ * Validates `AudioStreamManager` lifecycle and whitelist rejection invariants.
+ *
+ * @param {string} gjsBinary - Trusted absolute executable path used for mock lookup.
+ * @returns {void}
+ */
+function testAudioStreamManager(gjsBinary) {
   const missingErrors = [];
   const missingStates = [];
   const missingBinaryManager = new AudioStreamManager({
@@ -545,8 +637,14 @@ function runAllTests() {
     'AudioStreamManager must report spawn-failed error for invalid noise type'
   );
   invalidNoiseManager.destroy();
+}
 
-  // 8. PowerMonitor safe teardown invariants (src/system/powerMonitor.js)
+/**
+ * Validates idempotent teardown behavior of `PowerMonitor`.
+ *
+ * @returns {void}
+ */
+function testPowerMonitorTeardown() {
   const powerMonitor = new PowerMonitor({
     isLoggingEnabled: () => false,
     onSleep: () => {},
@@ -555,6 +653,26 @@ function runAllTests() {
   powerMonitor.destroy();
   powerMonitor.destroy();
   powerMonitor.start();
+}
+
+/**
+ * Executes all property, boundary, settings-data, and logger invariants.
+ *
+ * @returns {void}
+ */
+function runAllTests() {
+  const stringCorpus = createStringCorpus();
+  const gjsBinary = resolveTrustedGjsBinary();
+
+  testCatalogConsistency();
+  testStringSanitization(stringCorpus);
+  testVolumeAndArgvBoundaries();
+  testIconResolution();
+  testPrepareForSleepVariants();
+  testSettingsDataAccessors(stringCorpus);
+  testLoggerInvariants(gjsBinary);
+  testAudioStreamManager(gjsBinary);
+  testPowerMonitorTeardown();
 
   console.log('[PASS] All defensive property and boundary invariants held.');
 }

@@ -85,6 +85,30 @@ export const SETTING_RANGES = Object.freeze({
 });
 
 /**
+ * Coerces and clamps an untrusted double setting value to an optional inclusive range.
+ *
+ * @param {any} value - Raw caller-supplied setting value.
+ * @param {number} fallback - Default value returned when coercion yields a non-finite number.
+ * @param {Readonly<{min: number, max: number}> | undefined} range - Optional inclusive numeric bounds.
+ * @returns {number} Normalized finite number with `-0` coerced to `+0`.
+ * @private
+ */
+function sanitizeDoubleSetting(value, fallback, range) {
+  const isBlank =
+    value === null ||
+    value === undefined ||
+    typeof value === 'boolean' ||
+    typeof value === 'symbol' ||
+    (typeof value === 'string' && value.trim() === '');
+  const num = isBlank ? Number.NaN : Number(value);
+  if (!Number.isFinite(num)) {
+    return fallback === 0 ? 0 : fallback;
+  }
+  const clamped = range ? Math.max(range.min, Math.min(range.max, num)) : num;
+  return clamped === 0 ? 0 : clamped;
+}
+
+/**
  * Create the settings data object for the extension and preferences window.
  *
  * @param {object} settings - Gio.Settings instance.
@@ -120,19 +144,7 @@ export function createSettingsData(settings) {
     data[prop] = {
       get: () => settings?.get_double?.(key) ?? DEFAULT_SETTINGS[prop],
       set: (v) => {
-        const isBlank =
-          v === null ||
-          v === undefined ||
-          typeof v === 'boolean' ||
-          typeof v === 'symbol' ||
-          (typeof v === 'string' && v.trim() === '');
-        const num = isBlank ? NaN : Number(v);
-        const clamped = Number.isFinite(num)
-          ? range
-            ? Math.max(range.min, Math.min(range.max, num))
-            : num
-          : DEFAULT_SETTINGS[prop];
-        const safe = clamped === 0 ? 0 : clamped;
+        const safe = sanitizeDoubleSetting(v, DEFAULT_SETTINGS[prop], range);
         settings?.set_double?.(key, safe);
       },
     };

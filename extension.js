@@ -167,62 +167,103 @@ export default class GnomeGenerativeNoiseExtension extends Extension {
    * @private
    */
   _onSettingChanged(key) {
-    if (key === SETTING_KEYS.NOISE_TYPE) {
-      const newType = this._settingsData.NOISE_TYPE.get();
-      if (VALID_NOISE_TYPES.has(newType)) {
-        this._currentNoiseType = newType;
-        this._currentNoiseName = this._getDisplayName(this._currentNoiseType);
-        logger.debug(
-          this._isLoggingEnabled(),
-          `Noise profile changed to "${newType}".`
-        );
-        if (this._streamManager?.isPlaying) {
-          this._startAudioStream();
-        } else {
-          this._syncIndicator();
-        }
-      } else {
-        logger.warn(
-          this._isLoggingEnabled(),
-          `Ignoring invalid noise-type value "${newType}".`
-        );
-      }
-    } else if (key === SETTING_KEYS.VOLUME) {
-      const newVol = this._settingsData.VOLUME.get();
-      if (typeof newVol === 'number' && Number.isFinite(newVol)) {
-        this._currentVolume = sanitizeVolume(newVol);
-        logger.debug(
-          this._isLoggingEnabled(),
-          `Volume changed to ${this._currentVolume.toFixed(4)}.`
-        );
-        if (this._streamManager?.isPlaying) {
-          this._scheduleVolumeRestart();
-        }
-      } else {
-        logger.warn(
-          this._isLoggingEnabled(),
-          `Ignoring non-finite volume value "${newVol}".`
-        );
-      }
-    } else if (key === SETTING_KEYS.ICON_STYLE) {
-      const newStyle = this._settingsData.ICON_STYLE.get();
-      if (VALID_ICON_STYLES.has(newStyle)) {
-        this._currentIconStyle = newStyle;
-        this._customGIcon = this._resolveIcon(newStyle);
-        this._indicator?.updateIcon(this._customGIcon);
-        logger.debug(
-          this._isLoggingEnabled(),
-          `Icon style changed to "${newStyle}".`
-        );
-      } else {
-        logger.warn(
-          this._isLoggingEnabled(),
-          `Ignoring invalid icon-style value "${newStyle}".`
-        );
-      }
-    } else if (key === SETTING_KEYS.ENABLE_LOGGING) {
-      logger.info(this._isLoggingEnabled(), 'Verbose debug logging enabled.');
+    switch (key) {
+      case SETTING_KEYS.NOISE_TYPE:
+        this._onNoiseTypeSettingChanged();
+        break;
+      case SETTING_KEYS.VOLUME:
+        this._onVolumeSettingChanged();
+        break;
+      case SETTING_KEYS.ICON_STYLE:
+        this._onIconStyleSettingChanged();
+        break;
+      case SETTING_KEYS.ENABLE_LOGGING:
+        logger.info(this._isLoggingEnabled(), 'Verbose debug logging enabled.');
+        break;
+      default:
+        break;
     }
+  }
+
+  /**
+   * Applies an updated `noise-type` GSettings value when valid.
+   *
+   * @returns {void}
+   * @private
+   */
+  _onNoiseTypeSettingChanged() {
+    const newType = this._settingsData.NOISE_TYPE.get();
+    if (!VALID_NOISE_TYPES.has(newType)) {
+      logger.warn(
+        this._isLoggingEnabled(),
+        `Ignoring invalid noise-type value "${newType}".`
+      );
+      return;
+    }
+
+    this._currentNoiseType = newType;
+    this._currentNoiseName = this._getDisplayName(this._currentNoiseType);
+    logger.debug(
+      this._isLoggingEnabled(),
+      `Noise profile changed to "${newType}".`
+    );
+    if (this._streamManager?.isPlaying) {
+      this._startAudioStream();
+    } else {
+      this._syncIndicator();
+    }
+  }
+
+  /**
+   * Applies an updated `volume` GSettings value when finite and schedules a
+   * debounced stream restart if playback is active.
+   *
+   * @returns {void}
+   * @private
+   */
+  _onVolumeSettingChanged() {
+    const newVol = this._settingsData.VOLUME.get();
+    if (typeof newVol !== 'number' || !Number.isFinite(newVol)) {
+      logger.warn(
+        this._isLoggingEnabled(),
+        `Ignoring non-finite volume value "${newVol}".`
+      );
+      return;
+    }
+
+    this._currentVolume = sanitizeVolume(newVol);
+    logger.debug(
+      this._isLoggingEnabled(),
+      `Volume changed to ${this._currentVolume.toFixed(4)}.`
+    );
+    if (this._streamManager?.isPlaying) {
+      this._scheduleVolumeRestart();
+    }
+  }
+
+  /**
+   * Applies an updated `icon-style` GSettings value when valid.
+   *
+   * @returns {void}
+   * @private
+   */
+  _onIconStyleSettingChanged() {
+    const newStyle = this._settingsData.ICON_STYLE.get();
+    if (!VALID_ICON_STYLES.has(newStyle)) {
+      logger.warn(
+        this._isLoggingEnabled(),
+        `Ignoring invalid icon-style value "${newStyle}".`
+      );
+      return;
+    }
+
+    this._currentIconStyle = newStyle;
+    this._customGIcon = this._resolveIcon(newStyle);
+    this._indicator?.updateIcon(this._customGIcon);
+    logger.debug(
+      this._isLoggingEnabled(),
+      `Icon style changed to "${newStyle}".`
+    );
   }
 
   /**
