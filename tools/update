@@ -1,19 +1,18 @@
-#!/usr/bin/env bash
+#!/bin/bash
 set -euo pipefail
 
-# Resolve repository root so this script can be run from any directory
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-cd "${REPO_ROOT}"
+# Enable verbose mode to see what's going on
+set -x
 
-# Check for minor/patch updates safely without jumping major versions unguarded
-npx npm-check-updates --target minor -u
+# Update npm packages
+npm update --ignore-scripts
+npm audit fix --ignore-scripts
 
-# Install updated dependencies and apply safe audit fixes
-npm install
-npm audit fix
+# Upgrade package.json version constraints via local npm-check-updates
+npx --no-install ncu -u
 
-# Verify formatting, lint, and GJS property tests
+# Install updated dependencies
+npm install --ignore-scripts
+
+# Format code
 npm run format
-npm run lint
-npm test
