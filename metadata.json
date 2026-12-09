@@ -6,5 +6,6 @@
   "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
   "url": "https://github.com/kyleabaker/gnome-generative-noise",
   "uuid": "gnome-generative-noise@kyleabaker.github.com",
+  "version": 1,
   "version-name": "1.0.1"
 }
