@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Resolve repository root reliably regardless of current working directory
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-EXTENSIONS_DIR="${HOME}/.local/share/gnome-shell/extensions"
-EXTENSION_UUID="gnome-generative-noise@kyleabaker.github.com"
+# Check if the Gnome Shell extension is enabled or not, and why.
+gnome-extensions info gnome-generative-noise@kyleabaker.github.com
 
-# Create extensions folder if it does not exist and atomically update the symlink
-mkdir -p "${EXTENSIONS_DIR}"
-ln -sfnT "${REPO_ROOT}" "${EXTENSIONS_DIR}/${EXTENSION_UUID}"
+# GNOME Shell logs
+journalctl /usr/bin/gnome-shell -f

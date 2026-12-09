@@ -1,0 +1,8 @@
+#!/bin/bash
+set -euo pipefail
+
+# Check if the Gnome Shell extension is enabled or not, and why.
+gnome-extensions info gnome-generative-noise@kyleabaker.github.com
+
+# GNOME Shell logs
+journalctl /usr/bin/gnome-shell -f
